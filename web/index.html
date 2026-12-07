@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DroppedNeedle Requester</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5d6677; --line: #dde1e8;
+  --accent: #2f6fde; --accent-text: #ffffff; --good: #1f8a4c; --warn: #b26a00; --bad: #c0392b;
+  --code: #f0f2f5; --shadow: 0 1px 3px rgba(0,0,0,.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171c; --panel: #1d2128; --text: #e6e9ef; --muted: #9aa3b2; --line: #2e343e;
+    --accent: #5b8ff0; --accent-text: #0d1117; --good: #4cc27f; --warn: #e3a440; --bad: #ef6b5b;
+    --code: #252a33; --shadow: none;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header h1 { font-size: 18px; margin: 0; }
+header .running { margin-left: auto; font-size: 13px; color: var(--muted); }
+nav { display: flex; gap: 4px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; }
+nav button { border: 0; background: none; padding: 10px 14px; font: inherit; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; }
+nav button.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 60px; }
+section { display: none; }
+section.active { display: block; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin-bottom: 16px; box-shadow: var(--shadow); }
+.card h2 { font-size: 16px; margin: 0 0 8px; }
+.muted { color: var(--muted); font-size: 13px; }
+button.btn, label.btn { display: inline-block; border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 6px 12px; border-radius: 6px; font: inherit; font-size: 14px; cursor: pointer; }
+button.btn:hover, label.btn:hover { border-color: var(--accent); }
+button.primary, label.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .5; cursor: default; }
+input[type=text], input[type=password], input[type=number] { font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); width: 100%; }
+input:disabled { opacity: .65; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+td.num, th.num { text-align: right; }
+tr.selected td { background: var(--code); }
+.log { background: var(--code); border-radius: 6px; padding: 10px; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; max-height: 320px; overflow-y: auto; margin-top: 10px; }
+.bar { height: 8px; background: var(--code); border-radius: 4px; overflow: hidden; margin-top: 8px; }
+.bar > div { height: 100%; background: var(--accent); width: 0; transition: width .4s; }
+.pill { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--code); color: var(--muted); }
+.pill.good { color: var(--good); } .pill.warn { color: var(--warn); } .pill.bad { color: var(--bad); }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 20px; }
+@media (max-width: 700px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.field label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 3px; }
+.field .muted { font-size: 12px; margin-top: 2px; }
+.stats { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 6px; }
+.stats div b { display: block; font-size: 20px; }
+#toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px)); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 8px; font-size: 14px; display: none; z-index: 10; }
+#toast.bad { background: var(--bad); color: #fff; }
+.note { border-left: 3px solid var(--warn); padding: 6px 10px; background: var(--code); border-radius: 4px; margin-bottom: 12px; font-size: 14px; }
+a { color: var(--accent); }
+details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.check { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+td input[type=text] { min-width: 290px; font-family: ui-monospace, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>DroppedNeedle Requester</h1>
+  <span class="running" id="running"></span>
+</header>
+<nav id="tabs">
+  <button data-tab="add" class="active">1. Add songs</button>
+  <button data-tab="match">2. Match</button>
+  <button data-tab="send">3. Send</button>
+  <button data-tab="settings">Settings</button>
+</nav>
+<main>
+  <div id="notes"></div>
+
+  <!-- ============================== ADD ============================== -->
+  <section id="tab-add" class="active">
+    <div class="card">
+      <h2>Upload a song list</h2>
+      <p class="muted">Accepted: a CSV with <b>artist</b> and <b>title</b> columns (optional <b>length</b>, <b>album</b>, <b>mbid</b>), an Exportify playlist CSV, or <code>Playlist1.json</code> / <code>YourLibrary.json</code> from Spotify's data export.</p>
+      <div class="row">
+        <label class="btn primary" for="file">Choose file…</label>
+        <input type="file" id="file" accept=".csv,.json,.tsv,.txt" hidden>
+        <span class="muted" id="upload-status"></span>
+      </div>
+    </div>
+
+    <div class="card" id="spotify-card" hidden>
+      <h2>Choose playlists</h2>
+      <p class="muted" id="spotify-file"></p>
+      <div class="row"><button class="btn" id="sp-all">Select all</button><button class="btn" id="sp-none">Select none</button></div>
+      <div class="table-wrap"><table><thead><tr><th></th><th>Playlist</th><th class="num">Songs</th></tr></thead><tbody id="sp-list"></tbody></table></div>
+      <div class="grid" style="margin-top:12px">
+        <div class="field"><label for="sp-name">Name for the song list</label><input type="text" id="sp-name"></div>
+        <div class="field"><label>&nbsp;</label><div class="check"><input type="checkbox" id="sp-dupes"><label for="sp-dupes" style="font-weight:normal;margin:0">Keep repeated songs</label></div></div>
+      </div>
+      <div class="row"><button class="btn primary" id="sp-make">Make song list</button></div>
+    </div>
+
+    <div class="card">
+      <h2>How to get a Spotify export</h2>
+      <details><summary>Spotify data export (every playlist and Liked Songs)</summary>
+        <ol class="muted">
+          <li>On spotify.com open <b>Account</b> → <b>Privacy</b> → <b>Download your data</b>.</li>
+          <li>Tick <b>Account data</b> and request it. Spotify emails a link, usually within a few days.</li>
+          <li>Unzip it and upload <code>Playlist1.json</code> (more playlists are in Playlist2.json, …) or <code>YourLibrary.json</code> (Liked Songs).</li>
+        </ol>
+        <p class="muted">This export has no song lengths, so a few more songs end up in the review list.</p>
+      </details>
+      <details><summary>Exportify (one playlist, includes song lengths)</summary>
+        <p class="muted">Exportify is a free, open-source web tool. Log in with Spotify, click <b>Export</b> next to a playlist, and upload the CSV here.</p>
+      </details>
+    </div>
+  </section>
+
+  <!-- ============================== MATCH ============================== -->
+  <section id="tab-match">
+    <div class="card">
+      <h2>Song lists</h2>
+      <p class="muted"><b>Match</b> looks every song up in MusicBrainz. Confident matches become a plan you can send. Unsure songs go to a <i>_review</i> list you can fix with <b>Review</b>.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>List</th><th class="num">Songs</th><th>Plan</th><th></th></tr></thead>
+        <tbody id="lists"></tbody>
+      </table></div>
+    </div>
+
+    <div class="card" id="match-job" hidden>
+      <h2 id="match-title">Matching</h2>
+      <div class="bar"><div id="match-bar"></div></div>
+      <div class="row"><span class="muted" id="match-progress"></span><button class="btn danger" id="match-stop">Stop</button></div>
+      <div class="log" id="match-log"></div>
+    </div>
+
+    <div class="card" id="preview-card" hidden>
+      <h2 id="preview-title"></h2>
+      <div class="table-wrap"><table id="preview-table"></table></div>
+      <p class="muted" id="preview-more"></p>
+    </div>
+
+    <div class="card" id="review-card" hidden>
+      <h2 id="review-title">Review</h2>
+      <p class="muted">For each song: if the guess is right, press <b>Use guess</b>. If it's wrong, find the right recording on musicbrainz.org and paste its ID or link. Leave empty to search again, or tick <b>Drop</b>. Then <b>Save and match</b>.</p>
+      <div class="row"><button class="btn" id="rv-all">Use all guesses</button><button class="btn" id="rv-clear">Clear all</button></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Song</th><th>Why</th><th>Best guess</th><th>MusicBrainz ID to use</th><th>Drop</th></tr></thead>
+        <tbody id="rv-rows"></tbody>
+      </table></div>
+      <div class="row"><button class="btn" id="rv-save">Save</button><button class="btn primary" id="rv-match">Save and match</button></div>
+    </div>
+  </section>
+
+  <!-- ============================== SEND ============================== -->
+  <section id="tab-send">
+    <div class="card">
+      <h2>Plans</h2>
+      <p class="muted">Pick a plan to see its progress and send it.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Plan</th><th class="num">Songs</th><th class="num">Sent</th><th class="num">Skipped</th><th class="num">Rejected</th><th class="num">Pending</th><th class="num">To send</th></tr></thead>
+        <tbody id="plans"></tbody>
+      </table></div>
+    </div>
+
+    <div class="card" id="plan-card" hidden>
+      <h2 id="plan-title"></h2>
+      <div class="stats" id="plan-stats"></div>
+      <p class="muted" id="send-settings"></p>
+      <div class="grid">
+        <div class="field" id="pw-field"><label for="pw">DroppedNeedle password</label><input type="password" id="pw" autocomplete="current-password"><div class="muted">Kept in memory while sending. Never saved.</div></div>
+        <div class="field"><label>&nbsp;</label><div class="check"><input type="checkbox" id="loop" checked><label for="loop" style="font-weight:normal;margin:0">Keep going until the plan is done</label></div></div>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="send-start">Start</button>
+        <button class="btn danger" id="send-stop">Stop</button>
+        <button class="btn" id="send-resolve">Check pending songs</button>
+        <a class="btn" id="plan-log" style="text-decoration:none" href="#">Download log</a>
+      </div>
+      <div class="log" id="send-log"></div>
+      <details style="margin-top:10px"><summary>Skipped, rejected and pending songs</summary><div id="plan-lists"></div></details>
+    </div>
+  </section>
+
+  <!-- ============================== SETTINGS ============================== -->
+  <section id="tab-settings">
+    <div class="card">
+      <h2>Settings</h2>
+      <p class="muted">Values set in <code>docker-compose.yml</code> (environment variables) are shown greyed out and can only be changed there. Everything else is saved in <span id="settings-file"></span>.</p>
+      <div id="settings-error"></div>
+      <div class="grid" id="settings-form"></div>
+      <div class="row"><button class="btn primary" id="settings-save">Save</button></div>
+    </div>
+    <div class="card">
+      <h2>Test connections</h2>
+      <div class="row"><button class="btn" id="test-mb">Test MusicBrainz</button><span class="muted" id="test-mb-result"></span></div>
+      <div class="grid" style="margin-top:10px">
+        <div class="field" id="test-pw-field"><label for="test-pw">DroppedNeedle password (for the test)</label><input type="password" id="test-pw" autocomplete="current-password"></div>
+      </div>
+      <div class="row"><button class="btn" id="test-dn">Test DroppedNeedle</button><span class="muted" id="test-dn-result"></span></div>
+      <p class="muted">Running in Docker? Use your server's IP address for DroppedNeedle, not <code>localhost</code> (inside a container, localhost is the container itself).</p>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let state = { overview: null, plan: null, review: null, upload: null };
+
+function toast(message, bad) {
+  const t = $("toast");
+  t.textContent = message;
+  t.className = bad ? "bad" : "";
+  t.style.display = "block";
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.style.display = "none"), bad ? 7000 : 3500);
+}
+
+async function api(path, body, raw) {
+  const options = body === undefined ? {} : { method: "POST", body: raw ? body : JSON.stringify(body),
+    headers: raw ? { "Content-Type": "application/octet-stream" } : { "Content-Type": "application/json" } };
+  const response = await fetch(path, options);
+  let data = {};
+  try { data = await response.json(); } catch (e) { /* empty */ }
+  if (!response.ok) throw new Error(data.error || ("HTTP " + response.status));
+  return data;
+}
+async function run(promise, okMessage) {
+  try { const result = await promise; if (okMessage) toast(okMessage); return result; }
+  catch (e) { toast(e.message, true); return null; }
+}
+
+// ------------------------------------------------ tabs
+document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+function showTab(name) {
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  document.querySelectorAll("main section").forEach((s) => s.classList.toggle("active", s.id === "tab-" + name));
+  try { localStorage.setItem("dnr-tab", name); } catch (e) { /* ignore */ }
+}
+try { const saved = localStorage.getItem("dnr-tab"); if (saved && $("tab-" + saved)) showTab(saved); } catch (e) { /* ignore */ }
+
+// ------------------------------------------------ overview polling
+async function refresh() {
+  try { state.overview = await api("/api/overview"); } catch (e) { $("running").textContent = "Can't reach the app: " + e.message; return; }
+  const o = state.overview;
+  renderNotes(o); renderLists(o); renderMatchJob(o.jobs.match); renderPlans(o); renderSendJob(o.jobs.send);
+  if (!refresh.settingsDone) { renderSettings(o.settings); refresh.settingsDone = true; }
+  const running = Object.values(o.jobs).filter((j) => j && j.status === "running").map((j) => j.description);
+  $("running").textContent = running.length ? "Running: " + running.join(" · ") : "Idle · v" + o.version;
+  if (state.plan) loadPlan(state.plan, true);
+}
+setInterval(refresh, 3000);
+
+function renderNotes(o) {
+  let html = "";
+  if (o.resume_note) html += '<div class="note">' + esc(o.resume_note) + "</div>";
+  if (o.settings.error) html += '<div class="note">Settings problem: ' + esc(o.settings.error) + "</div>";
+  $("notes").innerHTML = html;
+}
+
+// ------------------------------------------------ add songs
+$("file").addEventListener("change", async () => {
+  const file = $("file").files[0];
+  if (!file) return;
+  $("upload-status").textContent = "Uploading " + file.name + "…";
+  const result = await run(api("/api/upload?filename=" + encodeURIComponent(file.name), file, true));
+  $("file").value = "";
+  $("upload-status").textContent = "";
+  if (!result) return;
+  if (result.kind === "spotify") {
+    state.upload = result;
+    $("spotify-card").hidden = false;
+    $("spotify-file").textContent = result.upload + ": " + result.playlists.length + " playlist(s)";
+    $("sp-list").innerHTML = result.playlists.map((p, i) =>
+      '<tr><td><input type="checkbox" class="sp" data-i="' + i + '"></td><td>' + esc(p.name) +
+      (p.left_out ? ' <span class="muted">(+' + p.left_out + " episodes/local files left out)</span>" : "") +
+      '</td><td class="num">' + p.songs + "</td></tr>").join("");
+    $("sp-name").value = result.upload.replace(/\.json$/i, "");
+  } else {
+    toast(result.message);
+    refresh();
+    showTab("match");
+  }
+});
+$("sp-all").onclick = () => document.querySelectorAll(".sp").forEach((c) => (c.checked = true));
+$("sp-none").onclick = () => document.querySelectorAll(".sp").forEach((c) => (c.checked = false));
+$("sp-make").onclick = async () => {
+  const names = [...document.querySelectorAll(".sp:checked")].map((c) => state.upload.playlists[c.dataset.i].name);
+  if (!names.length) return toast("Tick at least one playlist.", true);
+  if (names.length === 1 && $("sp-name").value === state.upload.upload.replace(/\.json$/i, "")) $("sp-name").value = names[0];
+  const result = await run(api("/api/convert", { upload: state.upload.upload, playlists: names,
+    name: $("sp-name").value, keep_duplicates: $("sp-dupes").checked }));
+  if (!result) return;
+  toast("Song list " + result.list + ": " + result.songs + " songs (" + result.stats.duplicates + " duplicates left out).");
+  $("spotify-card").hidden = true;
+  refresh();
+  showTab("match");
+};
+
+// ------------------------------------------------ match
+function renderLists(o) {
+  const busy = o.jobs.match && o.jobs.match.status === "running";
+  $("lists").innerHTML = o.lists.length ? o.lists.map((l) =>
+    "<tr><td>" + esc(l.name) + (l.is_review ? ' <span class="pill warn">review</span>' : "") + "</td>" +
+    '<td class="num">' + (l.songs == null ? "?" : l.songs) + "</td>" +
+    "<td>" + (l.plan ? '<a href="#" data-goplan="' + esc(l.plan) + '">' + esc(l.plan) + "</a>" : '<span class="muted">—</span>') + "</td>" +
+    '<td style="white-space:nowrap"><button class="btn primary" data-match="' + esc(l.name) + '"' + (busy ? " disabled" : "") + ">Match</button> " +
+    (l.is_review ? '<button class="btn" data-review="' + esc(l.name) + '">Review</button> ' : "") +
+    (l.review ? '<button class="btn" data-review="' + esc(l.review) + '">Review unsure</button> ' : "") +
+    '<button class="btn" data-preview="' + esc(l.name) + '">View</button> ' +
+    '<a class="btn" style="text-decoration:none" href="/api/download?folder=lists&name=' + encodeURIComponent(l.name + ".csv") + '">CSV</a></td></tr>'
+  ).join("") : '<tr><td colspan="4" class="muted">No song lists yet. Add one on the first page.</td></tr>';
+}
+$("lists").addEventListener("click", async (event) => {
+  const t = event.target;
+  if (t.dataset.match) {
+    if (await run(api("/api/match/start", { list: t.dataset.match }), "Matching started.")) refresh();
+  } else if (t.dataset.preview) {
+    const data = await run(api("/api/list?name=" + encodeURIComponent(t.dataset.preview)));
+    if (!data) return;
+    $("preview-card").hidden = false;
+    $("preview-title").textContent = data.name + " (" + data.total + " songs)";
+    $("preview-table").innerHTML = "<thead><tr>" + data.columns.map((c) => "<th>" + esc(c) + "</th>").join("") + "</tr></thead><tbody>" +
+      data.rows.map((r) => "<tr>" + data.columns.map((c) => "<td>" + esc(r[c]) + "</td>").join("") + "</tr>").join("") + "</tbody>";
+    $("preview-more").textContent = data.total > data.rows.length ? "Showing the first " + data.rows.length + "." : "";
+    $("preview-card").scrollIntoView({ behavior: "smooth" });
+  } else if (t.dataset.review) {
+    openReview(t.dataset.review);
+  } else if (t.dataset.goplan) {
+    event.preventDefault();
+    showTab("send");
+    loadPlan(t.dataset.goplan);
+  }
+});
+function renderMatchJob(job) {
+  $("match-job").hidden = !job;
+  if (!job) return;
+  $("match-title").textContent = job.description + " · " + job.status;
+  const p = job.progress;
+  $("match-bar").style.width = p && p.total ? (100 * p.done / p.total) + "%" : "0";
+  $("match-progress").textContent = p ? p.done + " / " + p.total + " checked · " + p.in_plan + " in plan" : "";
+  $("match-stop").disabled = job.status !== "running";
+  setLog("match-log", job.lines);
+}
+$("match-stop").onclick = () => run(api("/api/match/stop", {}), "Stopping…");
+
+function setLog(id, lines) {
+  const el = $(id);
+  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+  el.textContent = lines.join("\n");
+  if (atBottom) el.scrollTop = el.scrollHeight;
+}
+
+async function openReview(name) {
+  const data = await run(api("/api/list?name=" + encodeURIComponent(name)));
+  if (!data) return;
+  if (!data.columns.includes("guess_mbid")) return toast("That list has no guesses to review.", true);
+  state.review = data;
+  $("review-card").hidden = false;
+  $("review-title").textContent = "Review " + data.name + " (" + data.total + " songs)";
+  $("rv-rows").innerHTML = data.rows.map((r, i) =>
+    "<tr><td><b>" + esc(r.title) + "</b><br><span class=\"muted\">" + esc(r.artist) + (r.length ? " · " + esc(r.length) : "") + "</span></td>" +
+    '<td class="muted">' + esc(r.status) + "<br>" + esc(r.reason) + "</td>" +
+    "<td>" + (r.guess_mbid ? esc(r.guess_title) + "<br><span class=\"muted\">" + esc(r.guess_artist) + " · " + esc(r.guess_album) +
+      (r.guess_length ? " · " + esc(r.guess_length) : "") + '</span><br><a href="' + esc(r.guess_link) + '" target="_blank" rel="noopener">open</a> · ' +
+      '<a href="#" data-use="' + i + '">use guess</a>' : '<span class="muted">none</span>') + "</td>" +
+    '<td><input type="text" class="rv-mbid" data-i="' + i + '" value="' + esc(r.mbid) + '" placeholder="MusicBrainz recording ID or link"></td>' +
+    '<td><input type="checkbox" class="rv-drop" data-i="' + i + '"></td></tr>').join("");
+  if (data.total > data.rows.length) toast("Showing the first " + data.rows.length + " songs; save, then match, then review the rest.");
+  $("review-card").scrollIntoView({ behavior: "smooth" });
+}
+$("rv-rows").addEventListener("click", (event) => {
+  const i = event.target.dataset.use;
+  if (i === undefined) return;
+  event.preventDefault();
+  document.querySelector('.rv-mbid[data-i="' + i + '"]').value = state.review.rows[i].guess_mbid;
+});
+$("rv-all").onclick = () => document.querySelectorAll(".rv-mbid").forEach((input) => {
+  const guess = state.review.rows[input.dataset.i].guess_mbid; if (guess) input.value = guess; });
+$("rv-clear").onclick = () => document.querySelectorAll(".rv-mbid").forEach((input) => (input.value = ""));
+async function saveReview() {
+  const edits = [...document.querySelectorAll(".rv-mbid")].map((input) => ({
+    index: Number(input.dataset.i), mbid: input.value,
+    delete: document.querySelector('.rv-drop[data-i="' + input.dataset.i + '"]').checked }));
+  return run(api("/api/review/save", { name: state.review.name, edits }));
+}
+$("rv-save").onclick = async () => { const r = await saveReview(); if (r) { toast("Saved (" + r.removed + " dropped)."); openReview(state.review.name); refresh(); } };
+$("rv-match").onclick = async () => {
+  const r = await saveReview();
+  if (!r) return;
+  if (await run(api("/api/match/start", { list: state.review.name }), "Saved. Matching started.")) {
+    $("review-card").hidden = true; refresh(); window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+};
+
+// ------------------------------------------------ send
+function renderPlans(o) {
+  $("plans").innerHTML = o.plans.length ? o.plans.map((p) =>
+    '<tr data-plan="' + esc(p.name) + '" class="' + (state.plan === p.name ? "selected" : "") + '" style="cursor:pointer">' +
+    "<td>" + esc(p.name) + (p.error ? ' <span class="pill bad">' + esc(p.error) + "</span>" : "") + "</td>" +
+    ["total", "completed", "skipped", "rejected", "pending", "to_send"].map((k) => '<td class="num">' + (p[k] == null ? "" : p[k]) + "</td>").join("") +
+    "</tr>").join("") : '<tr><td colspan="7" class="muted">No plans yet. Match a song list first.</td></tr>';
+}
+$("plans").addEventListener("click", (event) => { const tr = event.target.closest("tr[data-plan]"); if (tr) loadPlan(tr.dataset.plan); });
+
+async function loadPlan(name, quiet) {
+  let data;
+  try { data = await api("/api/plan?name=" + encodeURIComponent(name)); }
+  catch (e) { if (!quiet) toast(e.message, true); return; }
+  state.plan = name;
+  $("plan-card").hidden = false;
+  $("plan-title").textContent = name;
+  $("plan-stats").innerHTML = [["Songs", data.total], ["Sent", data.completed], ["Skipped", data.skipped],
+    ["Rejected", data.rejected], ["Pending", data.pending], ["To send", data.to_send]]
+    .map(([label, value]) => "<div><b>" + value + "</b><span class=\"muted\">" + label + "</span></div>").join("");
+  $("plan-log").href = "/api/download?folder=plans&name=" + encodeURIComponent(name.replace(/\.json$/, "_log.jsonl"));
+  const fields = {};
+  (state.overview ? state.overview.settings.fields : []).forEach((f) => (fields[f.key] = f.value));
+  $("send-settings").textContent = "Batches of " + fields.batch_size + " · next batch when active requests ≤ " + fields.active_limit +
+    " · then wait " + fields.cooldown + " s. Change these in Settings or docker-compose.yml.";
+  $("pw-field").hidden = !!(state.overview && state.overview.settings.password_from_env);
+  const lists = data.lists;
+  $("plan-lists").innerHTML = ["pending", "rejected", "skipped"].map((key) => lists[key].length ?
+    "<p><b>" + key[0].toUpperCase() + key.slice(1) + "</b></p><ul>" + lists[key].map((e) =>
+      "<li>" + esc(e.artist) + " — " + esc(e.title) + ' <span class="muted">' + esc(e.detail) + "</span></li>").join("") + "</ul>" : "").join("") ||
+    '<p class="muted">None.</p>';
+  if (!quiet) { renderPlans(state.overview || { plans: [] }); $("plan-card").scrollIntoView({ behavior: "smooth" }); }
+}
+function renderSendJob(job) {
+  const running = job && job.status === "running";
+  $("send-start").disabled = running;
+  $("send-resolve").disabled = running;
+  $("send-stop").disabled = !running;
+  if (job) setLog("send-log", [job.description + " · " + job.status, ...job.lines]);
+}
+$("send-start").onclick = async () => {
+  if (!state.plan) return;
+  const ok = await run(api("/api/send/start", { plan: state.plan, password: $("pw").value, loop: $("loop").checked }), "Sending started.");
+  if (ok) { $("pw").value = ""; refresh(); }
+};
+$("send-stop").onclick = () => run(api("/api/send/stop", {}), "Stopping after the current song…");
+$("send-resolve").onclick = async () => {
+  if (!state.plan) return;
+  if (await run(api("/api/send/resolve", { plan: state.plan, password: $("pw").value }), "Checking pending songs…")) refresh();
+};
+
+// ------------------------------------------------ settings
+function renderSettings(info) {
+  $("settings-file").innerHTML = "<code>" + esc(info.settings_file) + "</code>";
+  $("settings-error").innerHTML = info.error ? '<div class="note">' + esc(info.error) + "</div>" : "";
+  $("settings-form").innerHTML = info.fields.map((f) => {
+    const fromEnv = f.source === "env";
+    const type = f.type === "str" ? "text" : "number";
+    const step = f.type === "float" ? ' step="0.1"' : "";
+    return '<div class="field"><label for="set-' + f.key + '">' + esc(f.label) + "</label>" +
+      '<input type="' + type + '"' + step + ' id="set-' + f.key + '" data-key="' + f.key + '" value="' + esc(f.value) + '"' + (fromEnv ? " disabled" : "") + ">" +
+      '<div class="muted">' + (fromEnv ? "Set by <code>" + f.env + "</code> in docker-compose / environment." :
+        "Environment variable: <code>" + f.env + "</code>" + (f.source === "default" ? " · default: " + esc(f.default === "" ? "(empty)" : f.default) : "")) +
+      "</div></div>";
+  }).join("");
+  $("test-pw-field").hidden = info.password_from_env;
+}
+$("settings-save").onclick = async () => {
+  const values = {};
+  document.querySelectorAll("#settings-form input:not(:disabled)").forEach((input) => (values[input.dataset.key] = input.value));
+  const info = await run(api("/api/settings", { values }), "Settings saved.");
+  if (info) { renderSettings(info); refresh(); }
+};
+$("test-mb").onclick = async () => {
+  $("test-mb-result").textContent = "Testing…";
+  const r = await run(api("/api/test/musicbrainz", {}));
+  $("test-mb-result").innerHTML = r ? '<span class="pill ' + (r.ok ? "good" : "bad") + '">' + esc(r.message) + "</span>" : "";
+};
+$("test-dn").onclick = async () => {
+  $("test-dn-result").textContent = "Testing…";
+  const r = await run(api("/api/test/droppedneedle", { password: $("test-pw").value }));
+  $("test-dn-result").innerHTML = r ? '<span class="pill ' + (r.ok ? "good" : "bad") + '">' + esc(r.message) + "</span>" : "";
+};
+
+refresh();
+</script>
+</body>
+</html>

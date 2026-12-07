@@ -1,0 +1,18 @@
+# Your own settings (server address and username)
+settings.ini
+
+# Song lists and the files the scripts make from them
+*.csv
+!example_songs.csv
+*_plan.json
+*_state.json
+*_state.json.tmp
+*_log.jsonl
+*.lock
+*_backups/
+
+__pycache__/
+
+# Web app / container data folders
+data/
+dn-requester/

@@ -1,0 +1,77 @@
+# DroppedNeedle Requester
+#
+# 1. Change the lines marked CHANGE.
+# 2. docker compose up -d
+# 3. Open http://<this-machine's-IP>:8690
+#
+# Every setting below is optional. Anything you leave out can be set on the
+# web page's Settings tab instead (saved in ./dn-requester/settings.ini).
+# Values set here always win and show as read-only on the Settings tab.
+
+services:
+  dn-requester:
+    image: ghcr.io/valerian-arch/dn-requester:latest
+    # Or build it yourself from this folder instead of pulling the image:
+    # build: .
+    container_name: dn-requester
+    ports:
+      - "8690:8690"
+    volumes:
+      # Song lists, plans, progress and logs live here. Keep it between updates.
+      - ./dn-requester:/data
+    # The container runs as user 1000. If ./dn-requester belongs to another
+    # user, put that user's id here (run "id" to see yours).
+    # user: "1000:1000"
+    restart: unless-stopped
+    environment:
+      # --- DroppedNeedle ------------------------------------------------------
+      # CHANGE: your server's IP and DroppedNeedle's port. Don't use localhost:
+      # inside a container, localhost is the container itself.
+      DN_URL: "http://192.168.1.50:8688"
+      # CHANGE: your DroppedNeedle username.
+      DN_USERNAME: "your-username"
+      # Optional: your password, so sending can start (and carry on after a
+      # restart) without typing it on the page. Leave it out to type it each time.
+      # DN_PASSWORD: "your-password"
+
+      # --- MusicBrainz --------------------------------------------------------
+      # CHANGE: an email or website so MusicBrainz can contact you (they ask
+      # every program for one).
+      MB_USER_AGENT: "you@example.com"
+      # Public server (default). Use your own mirror's address if you have one,
+      # e.g. http://192.168.1.60:5000/ws/2
+      # MB_URL: "https://musicbrainz.org/ws/2"
+      # Seconds between lookups. Keep 1.1 or more for musicbrainz.org; a local
+      # mirror can go lower.
+      # MB_DELAY_SECONDS: "1.1"
+
+      # --- How fast to send ---------------------------------------------------
+      # The defaults are gentle, for a small or busy server. A stronger server
+      # can raise BATCH_SIZE and ACTIVE_LIMIT and lower COOLDOWN_SECONDS, e.g.
+      # 10 / 5 / 30.
+      #
+      # Songs sent per batch.
+      BATCH_SIZE: "3"
+      # The next batch starts when DroppedNeedle has this many active requests
+      # or fewer. 0 = wait until every download has finished.
+      ACTIVE_LIMIT: "0"
+      # Then wait this many seconds before sending the next batch.
+      COOLDOWN_SECONDS: "240"
+      # Stop (instead of waiting forever) if downloads are still busy after
+      # this many minutes.
+      # MAX_WAIT_MINUTES: "240"
+      # Seconds between songs inside one batch.
+      # PAUSE_BETWEEN_SONGS: "3"
+      # Seconds to wait for DroppedNeedle to answer one request.
+      # REQUEST_TIMEOUT_SECONDS: "300"
+
+      # --- The web page -------------------------------------------------------
+      # Optional: ask for this password before showing the page (any username).
+      # Recommended if other people use your network. Don't expose this page
+      # to the internet.
+      # APP_PASSWORD: "choose-a-password"
+      # If the container restarts while sending, carry on automatically.
+      # Needs DN_PASSWORD. Set to "false" to always wait for you to press Start.
+      # AUTO_RESUME: "true"
+      # Timezone for the times in the log.
+      # TZ: "Europe/London"

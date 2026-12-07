@@ -1,0 +1,12 @@
+.git
+.github
+data
+dn-requester
+settings.ini
+*.csv
+*_plan.json
+*_state.json
+*_log.jsonl
+*.lock
+*_backups
+__pycache__
