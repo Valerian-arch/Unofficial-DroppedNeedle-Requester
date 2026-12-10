@@ -11,6 +11,8 @@ Safety checks:
     environment variable). It is never saved.
   * Before each batch it reads DroppedNeedle's request history and skips any
     song the server already knows (requested before, by anyone).
+  * With LIBRARY_CHECK set (see library.py), it also skips songs already in
+    your library. The library list is read once per run.
   * Each song is marked "pending" before it is sent and cleared only when the
     server answers. If the answer is lost (timeout, server error), the script
     stops and the song stays pending until you run --resolve-pending.
@@ -342,6 +344,7 @@ class Plan:
             "total": len(self.actions),
             "completed": len(state["completed"]),
             "skipped": len(state["skipped"]),
+            "in_library": sum(1 for e in state["skipped"].values() if e.get("server_status") == IN_LIBRARY),
             "rejected": len(state["rejected"]),
             "pending": len(state["pending"]),
             "to_send": len(remaining) - len(state["pending"]),
@@ -397,7 +400,10 @@ def resolve_pending(plan, session, say=console):
         say(entry.get("artist", "?") + " — " + entry.get("title", "?") + ": " + outcome)
 
 
-def run_batch(plan, batch, session, settings, run_id, rejections, stop, say):
+IN_LIBRARY = "in library"
+
+
+def run_batch(plan, batch, session, settings, run_id, rejections, stop, say, library=None):
     """Check and send one batch. Returns (exit_code, accepted_count)."""
     files, state = plan.files, plan.state
     history = server_history(session)
@@ -405,20 +411,30 @@ def run_batch(plan, batch, session, settings, run_id, rejections, stop, say):
     for action in batch:
         mbid = action["recording_mbid"]
         current = history.get(mbid)
-        if current is None:
+        owned = None
+        if current is None and library is not None:
+            owned = library.check(action["payload"]["artist_name"], action["payload"]["track_title"], mbid)
+            if owned and owned[0] != "owned":
+                owned = None  # near matches were sorted out at match time
+        if current is None and owned is None:
             to_send.append(action)
             continue
         entry = {
             "artist": action["payload"]["artist_name"],
             "title": action["payload"]["track_title"],
-            "server_status": current.get("status"),
+            "server_status": current.get("status") if current is not None else IN_LIBRARY,
             "skipped_utc": now(),
             "run_id": run_id,
         }
+        if owned:
+            entry["note"] = owned[1]
         state["skipped"][mbid] = entry
         save_state(files, state)
         append_log(files, {"event": "action_skipped", "recording_mbid": mbid, **entry})
-        say("SKIP (already on the server, status " + str(entry["server_status"]) + "): " + describe(action))
+        if owned:
+            say("SKIP (already in your library: " + owned[1] + "): " + describe(action))
+        else:
+            say("SKIP (already on the server, status " + str(entry["server_status"]) + "): " + describe(action))
 
     accepted_count = 0
     for number, action in enumerate(to_send, 1):
@@ -491,9 +507,11 @@ def run_batch(plan, batch, session, settings, run_id, rejections, stop, say):
 
 
 def send_plan(plan_path, settings, password, loop=False, batch_size=None, cooldown=None,
-              active_limit=None, resolve_first=False, say=console, stop=None):
+              active_limit=None, resolve_first=False, say=console, stop=None, library_loader=None):
     """Send a plan. Returns 0 when finished/stopped cleanly, 2 on a STOP condition.
 
+    library_loader (optional): a function (session, say) -> library.Library. The
+    library list is read once per run and checked before each batch.
     Raises RuntimeError / ValueError for setup problems.
     """
     stop = stop or threading.Event()
@@ -521,6 +539,7 @@ def send_plan(plan_path, settings, password, loop=False, batch_size=None, cooldo
         if not plan.remaining():
             say("Nothing left to send. The plan is finished.")
             return 0
+        library = library_loader(session, say) if library_loader else None
         say("Batches of " + str(batch_size) + " | next batch when active requests <= "
             + str(active_limit) + " | cooldown " + str(cooldown) + " s" + (" | loop" if loop else ""))
 
@@ -552,7 +571,7 @@ def send_plan(plan_path, settings, password, loop=False, batch_size=None, cooldo
                 batch_number += 1
                 run_id = run_base + "-b" + str(batch_number)
                 say("BATCH " + str(batch_number) + " | still to send: " + str(len(remaining)))
-                code, accepted = run_batch(plan, batch, session, settings, run_id, rejections, stop, say)
+                code, accepted = run_batch(plan, batch, session, settings, run_id, rejections, stop, say, library)
                 if code:
                     return code
                 if not loop:
@@ -585,7 +604,8 @@ def print_status(plan):
     summary = plan.summary()
     print("Songs in plan:", summary["total"])
     print("Sent and accepted:", summary["completed"])
-    print("Skipped (already on the server):", summary["skipped"])
+    print("Skipped (already on the server or in your library):", summary["skipped"],
+          "(" + str(summary["in_library"]) + " in your library)")
     print("Rejected by the server:", summary["rejected"])
     print("Pending (answer not confirmed):", summary["pending"])
     print("Still to send:", summary["to_send"])
@@ -649,9 +669,11 @@ def main():
         print("Preview only: nothing was sent. Add --start to send.")
         return 0
     settings.require_droppedneedle()
+    import library
     return send_plan(
         args.plan, settings, ask_password(settings), loop=args.loop,
         batch_size=args.batch_size, cooldown=args.cooldown, active_limit=args.active_limit,
+        library_loader=library.loader(settings),
     )
 
 

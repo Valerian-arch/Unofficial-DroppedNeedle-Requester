@@ -42,10 +42,11 @@ from urllib.parse import parse_qs, urlparse
 import csv_to_plan
 import dn_config
 import dn_request
+import library
 import playlist_to_csv
 
 HERE = Path(__file__).resolve().parent
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 MAX_JSON_BYTES = 10 * 1024 * 1024
 PREVIEW_ROWS = 1000
@@ -273,9 +274,25 @@ class App:
             entries.append(entry)
         return entries
 
+    def library_info(self):
+        try:
+            settings = self.settings()
+        except ValueError:
+            return {"mode": "off", "exists": False}
+        path = settings.library_csv_path
+        info = {"mode": settings["library_check"], "file": path.name, "exists": path.is_file()}
+        if info["exists"]:
+            info["tracks"] = count_csv_rows(path)
+            try:
+                info["modified"] = path.stat().st_mtime
+            except OSError:
+                info["exists"] = False
+        return info
+
     def overview(self):
         return {
             "version": VERSION,
+            "library": self.library_info(),
             "settings": self.settings_info(),
             "lists": self.list_entries(),
             "plans": self.plan_entries(),
@@ -372,7 +389,46 @@ class App:
 
     # ------------------------------------------------ match
 
-    def start_match(self, list_name):
+    # ------------------------------------------------ library
+
+    def export_library(self, password):
+        """Read DroppedNeedle's library and save it as the library list CSV."""
+        settings = self.settings()
+        settings.require_droppedneedle()
+        session = dn_request.Session(settings["dn_url"], settings["dn_username"], self.password(password))
+        tracks = library.fetch_droppedneedle(session)
+        library.write_csv(settings.library_csv_path, tracks)
+        with_ids = sum(1 for t in tracks if t["mbid"])
+        return {"tracks": len(tracks), "message": "Library list saved: " + str(len(tracks))
+                + " tracks (" + str(with_ids) + " with a recording ID)."}
+
+    def upload_library(self, body):
+        path = self.settings().library_csv_path
+        temporary = path.with_name(path.name + ".upload")
+        temporary.write_bytes(body)
+        try:
+            tracks = csv_to_plan.read_rows(temporary)
+        except (ValueError, UnicodeDecodeError, csv.Error) as error:
+            temporary.unlink()
+            raise ValueError("Not a usable library list: " + str(error))
+        if not tracks:
+            temporary.unlink()
+            raise ValueError("The library list has no tracks.")
+        os.replace(temporary, path)
+        return {"tracks": len(tracks), "message": "Library list saved: " + str(len(tracks)) + " tracks."}
+
+    def load_library_for_match(self, settings, password, say):
+        mode = settings["library_check"]
+        if mode == "csv":
+            return library.Library(library.read_csv(settings.library_csv_path), "your library list")
+        session = dn_request.Session(settings["dn_url"], settings["dn_username"], password, say)
+        tracks = library.fetch_droppedneedle(session, say)
+        library.write_csv(settings.library_csv_path, tracks)  # keep a copy you can download
+        return library.Library(tracks, "DroppedNeedle")
+
+    # ------------------------------------------------ match
+
+    def start_match(self, list_name, password=None):
         list_name = safe_stem(list_name)
         source = inside(self.lists, list_name + ".csv")
         if not source.is_file():
@@ -388,10 +444,21 @@ class App:
         songs = csv_to_plan.read_rows(source)
         if not songs:
             raise ValueError("The list has no songs.")
+        mode = settings["library_check"]
+        if mode == "droppedneedle":
+            settings.require_droppedneedle()
+            password = self.password(password)
+        elif mode == "csv" and not settings.library_csv_path.is_file():
+            raise ValueError("The library check is set to csv, but there is no library list yet. "
+                             "Export or upload one first.")
 
         def work(job):
             review_path = self.lists / (list_name + "_review.csv")
             matches_path = self.plans / (list_name + "_matches.csv")
+            owned = None
+            if mode != "off":
+                owned = self.load_library_for_match(settings, password, job.say)
+                job.say("Library check on: " + owned.summary())
             mb = csv_to_plan.MusicBrainz(settings, stop=job.stop)
             job.progress = {"done": 0, "total": len(songs), "in_plan": 0}
             minutes = max(1, round(len(songs) * settings["mb_delay"] * 2 / 60))
@@ -401,7 +468,8 @@ class App:
             def progress(done, total, in_plan):
                 job.progress = {"done": done, "total": total, "in_plan": in_plan}
 
-            results, actions, stopped = csv_to_plan.match_songs(songs, mb, say=job.say, progress=progress)
+            results, actions, stopped = csv_to_plan.match_songs(
+                songs, mb, say=job.say, progress=progress, library=owned)
             counts, review_count = csv_to_plan.write_outputs(
                 plan_path, review_path, matches_path, list_name, source.name, results, actions
             )
@@ -433,9 +501,15 @@ class App:
         settings.require_droppedneedle()
         password = self.password(password)
 
+        library_loader = library.loader(settings)
+        if settings["library_check"] == "csv" and not settings.library_csv_path.is_file():
+            raise ValueError("The library check is set to csv, but there is no library list yet. "
+                             "Export or upload one first.")
+
         def work(job):
             return dn_request.send_plan(
-                path, settings, password, loop=loop, resolve_first=True, say=job.say, stop=job.stop
+                path, settings, password, loop=loop, resolve_first=True, say=job.say, stop=job.stop,
+                library_loader=library_loader,
             )
 
         current = self.jobs.get("send")
@@ -496,6 +570,11 @@ class App:
     # ------------------------------------------------ downloads
 
     def download_path(self, folder, name):
+        if folder == "library":
+            path = self.settings().library_csv_path
+            if not path.is_file():
+                raise ValueError("No library list yet.")
+            return path
         directory = {"lists": self.lists, "plans": self.plans}.get(folder)
         if directory is None:
             raise ValueError("Unknown folder.")
@@ -604,7 +683,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/api/upload":
                 return self.send_json(app.upload(query.get("filename", ""), self.read_body(MAX_UPLOAD_BYTES)))
+            if url.path == "/api/library/upload":
+                return self.send_json(app.upload_library(self.read_body(MAX_UPLOAD_BYTES)))
             data = self.read_json()
+            if url.path == "/api/library/export":
+                return self.send_json(app.export_library(data.get("password")))
             if url.path == "/api/convert":
                 return self.send_json(app.convert(
                     data.get("upload", ""), data.get("playlists") or [],
@@ -613,7 +696,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/review/save":
                 return self.send_json(app.save_review(data.get("name", ""), data.get("edits") or []))
             if url.path == "/api/match/start":
-                app.start_match(data.get("list", ""))
+                app.start_match(data.get("list", ""), data.get("password"))
                 return self.send_json({"ok": True})
             if url.path == "/api/match/stop":
                 app.stop_job("match")

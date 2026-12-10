@@ -40,8 +40,13 @@ FIELDS = [
      "Seconds to wait for DroppedNeedle to answer one request"),
     ("pause_between_songs", "requester", "pause_between_songs", "PAUSE_BETWEEN_SONGS", float, 3.0, 0.0,
      "Seconds between songs inside a batch"),
+    ("library_check", "library", "check", "LIBRARY_CHECK", str, "off", None,
+     "Skip songs already in your library: off, droppedneedle or csv"),
+    ("library_csv", "library", "csv", "LIBRARY_CSV", str, "", None,
+     "Library list CSV (empty: library.csv next to settings.ini)"),
 ]
 MAX_BATCH_SIZE = 100
+LIBRARY_MODES = ("off", "droppedneedle", "csv")
 
 
 class Settings:
@@ -73,6 +78,9 @@ class Settings:
                     value = value.rstrip("/")
             self.values[key] = value
             self.sources[key] = source
+        self.values["library_check"] = self.values["library_check"].lower()
+        if self.values["library_check"] not in LIBRARY_MODES:
+            raise ValueError("LIBRARY_CHECK / library check must be one of: " + ", ".join(LIBRARY_MODES))
         if self.values["batch_size"] > MAX_BATCH_SIZE:
             raise ValueError("BATCH_SIZE / batch_size must be at most " + str(MAX_BATCH_SIZE))
         if "musicbrainz.org" in self.values["mb_url"] and self.values["mb_delay"] < 1.0:
@@ -87,6 +95,12 @@ class Settings:
 
     def __getitem__(self, key):
         return self.values[key]
+
+    @property
+    def library_csv_path(self):
+        value = self.values["library_csv"]
+        base = self.path.parent if self.path else Path.cwd()
+        return (base / value) if value else (base / "library.csv")
 
     @property
     def password_from_env(self):
@@ -156,6 +170,8 @@ class Settings:
             value = self._convert(kind, raw, name)
             if minimum is not None and value < minimum:
                 raise ValueError(name + " must be at least " + str(minimum))
+            if key == "library_check" and raw.lower() not in LIBRARY_MODES:
+                raise ValueError("Library check must be one of: " + ", ".join(LIBRARY_MODES))
             if not config.has_section(section):
                 config.add_section(section)
             config.set(section, name, raw)

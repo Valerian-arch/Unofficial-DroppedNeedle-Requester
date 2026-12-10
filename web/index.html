@@ -122,6 +122,21 @@ td input[type=text] { min-width: 290px; font-family: ui-monospace, monospace; fo
   <!-- ============================== MATCH ============================== -->
   <section id="tab-match">
     <div class="card">
+      <h2>Your library</h2>
+      <p class="muted">Leave out songs you already have. Set <b>library check</b> in Settings: <code>droppedneedle</code> reads DroppedNeedle's library each time you match or send, <code>csv</code> uses the library list below, <code>off</code> turns it off. Songs whose title is in your library by another artist go to the review list.</p>
+      <p id="lib-status"></p>
+      <div class="grid">
+        <div class="field" id="lib-pw-field"><label for="lib-pw">DroppedNeedle password</label><input type="password" id="lib-pw" autocomplete="current-password"><div class="muted">For the export, and for matching when the check is <code>droppedneedle</code>. Never saved.</div></div>
+      </div>
+      <div class="row">
+        <button class="btn" id="lib-export">Export from DroppedNeedle</button>
+        <label class="btn" for="lib-file">Upload library CSV…</label>
+        <input type="file" id="lib-file" accept=".csv,.tsv,.txt" hidden>
+        <a class="btn" id="lib-download" style="text-decoration:none" href="/api/download?folder=library&name=library.csv">Download CSV</a>
+      </div>
+    </div>
+
+    <div class="card">
       <h2>Song lists</h2>
       <p class="muted"><b>Match</b> looks every song up in MusicBrainz. Confident matches become a plan you can send. Unsure songs go to a <i>_review</i> list you can fix with <b>Review</b>.</p>
       <div class="table-wrap"><table>
@@ -249,7 +264,7 @@ try { const saved = localStorage.getItem("dnr-tab"); if (saved && $("tab-" + sav
 async function refresh() {
   try { state.overview = await api("/api/overview"); } catch (e) { $("running").textContent = "Can't reach the app: " + e.message; return; }
   const o = state.overview;
-  renderNotes(o); renderLists(o); renderMatchJob(o.jobs.match); renderPlans(o); renderSendJob(o.jobs.send);
+  renderNotes(o); renderLibrary(o); renderLists(o); renderMatchJob(o.jobs.match); renderPlans(o); renderSendJob(o.jobs.send);
   if (!refresh.settingsDone) { renderSettings(o.settings); refresh.settingsDone = true; }
   const running = Object.values(o.jobs).filter((j) => j && j.status === "running").map((j) => j.description);
   $("running").textContent = running.length ? "Running: " + running.join(" · ") : "Idle · v" + o.version;
@@ -303,6 +318,30 @@ $("sp-make").onclick = async () => {
   showTab("match");
 };
 
+// ------------------------------------------------ library
+function renderLibrary(o) {
+  const lib = o.library || {};
+  const mode = { off: "off", droppedneedle: "on, reads DroppedNeedle's library", csv: "on, uses the library list" }[lib.mode] || lib.mode;
+  $("lib-status").innerHTML = "Library check: <b>" + esc(mode) + "</b> · " + (lib.exists
+    ? "library list: " + esc(lib.tracks) + " tracks, saved " + esc(new Date(lib.modified * 1000).toLocaleString())
+    : '<span class="muted">no library list saved yet</span>');
+  $("lib-download").hidden = !lib.exists;
+  $("lib-pw-field").hidden = !!o.settings.password_from_env;
+}
+$("lib-export").onclick = async () => {
+  $("lib-export").disabled = true;
+  const r = await run(api("/api/library/export", { password: $("lib-pw").value }));
+  $("lib-export").disabled = false;
+  if (r) { toast(r.message); refresh(); }
+};
+$("lib-file").addEventListener("change", async () => {
+  const file = $("lib-file").files[0];
+  if (!file) return;
+  const r = await run(api("/api/library/upload", file, true));
+  $("lib-file").value = "";
+  if (r) { toast(r.message); refresh(); }
+});
+
 // ------------------------------------------------ match
 function renderLists(o) {
   const busy = o.jobs.match && o.jobs.match.status === "running";
@@ -320,7 +359,7 @@ function renderLists(o) {
 $("lists").addEventListener("click", async (event) => {
   const t = event.target;
   if (t.dataset.match) {
-    if (await run(api("/api/match/start", { list: t.dataset.match }), "Matching started.")) refresh();
+    if (await run(api("/api/match/start", { list: t.dataset.match, password: $("lib-pw").value }), "Matching started.")) refresh();
   } else if (t.dataset.preview) {
     const data = await run(api("/api/list?name=" + encodeURIComponent(t.dataset.preview)));
     if (!data) return;
@@ -394,7 +433,7 @@ $("rv-save").onclick = async () => { const r = await saveReview(); if (r) { toas
 $("rv-match").onclick = async () => {
   const r = await saveReview();
   if (!r) return;
-  if (await run(api("/api/match/start", { list: state.review.name }), "Saved. Matching started.")) {
+  if (await run(api("/api/match/start", { list: state.review.name, password: $("lib-pw").value }), "Saved. Matching started.")) {
     $("review-card").hidden = true; refresh(); window.scrollTo({ top: 0, behavior: "smooth" });
   }
 };
@@ -416,7 +455,7 @@ async function loadPlan(name, quiet) {
   state.plan = name;
   $("plan-card").hidden = false;
   $("plan-title").textContent = name;
-  $("plan-stats").innerHTML = [["Songs", data.total], ["Sent", data.completed], ["Skipped", data.skipped],
+  $("plan-stats").innerHTML = [["Songs", data.total], ["Sent", data.completed], ["Skipped", data.skipped], ["In library", data.in_library],
     ["Rejected", data.rejected], ["Pending", data.pending], ["To send", data.to_send]]
     .map(([label, value]) => "<div><b>" + value + "</b><span class=\"muted\">" + label + "</span></div>").join("");
   $("plan-log").href = "/api/download?folder=plans&name=" + encodeURIComponent(name.replace(/\.json$/, "_log.jsonl"));

@@ -24,6 +24,11 @@ Writes, next to the CSV (or in --out-dir):
   <name>_review.csv    songs that need a human look (re-usable as input)
   <name>_matches.csv   every row with its result, for your records
 
+Library check (optional): with --library-csv, or when LIBRARY_CHECK is not
+"off", songs already in your library list are left out (status IN_LIBRARY),
+and songs whose title is in the library by another artist go to review.
+See library.py.
+
 Sends GET requests to MusicBrainz only. Never contacts DroppedNeedle.
 
 Usage:
@@ -390,10 +395,32 @@ def review_row(result):
     }
 
 
-def match_songs(songs, mb, say=print, progress=None):
+def library_check(library, song, result, action):
+    """Apply the library check to one song. Returns (result, action)."""
+    manual = bool(song["mbid"])  # an ID picked by hand: only an ID match counts
+    before = None if manual else library.check(song["artist"], song["title"])
+    if before and before[0] == "owned":
+        return {**result, "status": "IN_LIBRARY", "reason": before[1]}, None
+    if action is None:
+        if before and result.get("status") in REVIEW_STATUSES:
+            result = {**result, "reason": result.get("reason", "") + "; " + before[1]}
+        return result, None
+    payload = action["payload"]
+    after = library.check(payload["artist_name"], payload["track_title"],
+                          action["recording_mbid"], names=not manual)
+    if after and after[0] == "owned":
+        return {**result, "status": "IN_LIBRARY", "reason": after[1]}, None
+    near = before or after
+    if near:
+        return {**result, "status": "REVIEW", "reason": near[1]}, None
+    return result, action
+
+
+def match_songs(songs, mb, say=print, progress=None, library=None):
     """Look up every song. Returns (results, actions, stopped_early).
 
     progress(done, total, in_plan) is called after each song if given.
+    library (library.Library, optional): songs already in it are left out.
     Stops early on Ctrl+C / mb.stop, or after repeated MusicBrainz errors.
     """
     results, actions, seen = [], [], set()
@@ -402,7 +429,16 @@ def match_songs(songs, mb, say=print, progress=None):
     try:
         for index, song in enumerate(songs, 1):
             try:
-                result, action = process(mb, song)
+                owned = None
+                if library is not None and not song["mbid"]:
+                    owned = library.check(song["artist"], song["title"])
+                if owned and owned[0] == "owned":
+                    # Already in the library: no MusicBrainz lookup needed.
+                    result, action = {**song, "status": "IN_LIBRARY", "reason": owned[1], "score": ""}, None
+                else:
+                    result, action = process(mb, song)
+                    if library is not None:
+                        result, action = library_check(library, song, result, action)
                 errors_in_a_row = 0
             except (urllib.error.URLError, OSError, ValueError) as error:
                 errors_in_a_row += 1
@@ -469,6 +505,8 @@ def main():
     parser.add_argument("--out-dir", type=Path, help="where to write the outputs (default: next to the CSV)")
     parser.add_argument("--settings", type=Path, default=HERE / "settings.ini")
     parser.add_argument("--overwrite", action="store_true", help="replace existing output files")
+    parser.add_argument("--library-csv", type=Path,
+                        help="leave out songs already in this library list (see library.py)")
     args = parser.parse_args()
 
     try:
@@ -477,6 +515,15 @@ def main():
         if not args.csv.is_file():
             raise ValueError("CSV not found: " + str(args.csv))
         songs = read_rows(args.csv)
+        library = None
+        library_path = args.library_csv
+        if library_path is None and settings["library_check"] != "off":
+            # This script never contacts DroppedNeedle, so it always uses the CSV.
+            library_path = settings.library_csv_path
+        if library_path is not None:
+            import library as library_module
+            library = library_module.Library(library_module.read_csv(library_path), Path(library_path).name)
+            print("Library list:", library.summary())
     except ValueError as error:
         sys.exit("STOP: " + str(error))
     if not songs:
@@ -502,7 +549,8 @@ def main():
     print("Rough time: up to", max(1, round(estimate)), "min. Ctrl+C stops and saves what is done.")
 
     mb = MusicBrainz(settings)
-    results, actions, stopped_early = match_songs(songs, mb, say=lambda text: print(text, flush=True))
+    results, actions, stopped_early = match_songs(songs, mb, say=lambda text: print(text, flush=True),
+                                                  library=library)
     counts, review_count = write_outputs(
         plan_path, review_path, matches_path, stem, args.csv.name, results, actions
     )

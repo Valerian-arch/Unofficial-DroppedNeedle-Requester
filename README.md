@@ -19,6 +19,7 @@ It runs as a **web page**, either in a Docker container or straight from Python.
 - [Using the page](#using-the-page)
 - [Song list format](#song-list-format)
 - [Getting a Spotify export](#getting-a-spotify-export)
+- [Library check](#library-check)
 - [How it stays safe](#how-it-stays-safe)
 - [Command-line scripts](#command-line-scripts)
 - [Problems](#problems)
@@ -83,6 +84,8 @@ Every setting can be set in three places. Later ones win:
 | `MAX_WAIT_MINUTES` | `240` | Stop if downloads are still busy after this long |
 | `PAUSE_BETWEEN_SONGS` | `3` | Seconds between songs inside one batch |
 | `REQUEST_TIMEOUT_SECONDS` | `300` | How long to wait for DroppedNeedle to answer one request |
+| `LIBRARY_CHECK` | `off` | Leave out songs already in your library: `off`, `droppedneedle` or `csv`. See [Library check](#library-check) |
+| `LIBRARY_CSV` | `library.csv` in the data folder | The library list file for `csv` mode |
 | `APP_PASSWORD` | — | Optional password for the web page (any username) |
 | `AUTO_RESUME` | `true` | If the app restarts while sending, carry on. Needs `DN_PASSWORD` |
 | `APP_PORT` | `8690` | Port for the web page |
@@ -140,9 +143,30 @@ This export has no song lengths, so expect a few more songs in the review list.
 
 For both, podcast episodes and local files are left out, and a song that appears more than once is added once. When a song has several artists, only the first (main) artist is kept, because that gives the best MusicBrainz matches.
 
+## Library check
+
+DroppedNeedle's request history only knows songs that were requested through DroppedNeedle. Songs you already had in your music folder aren't in it. Turn on the library check to leave those out too.
+
+| `LIBRARY_CHECK` | What it does |
+| --- | --- |
+| `off` (default) | No library check |
+| `droppedneedle` | Reads DroppedNeedle's library (its scan of your music folder) when you match and again when you send. Matching then needs the DroppedNeedle password |
+| `csv` | Uses a library list CSV. Make it with **Export from DroppedNeedle** on the Match page, or upload your own |
+
+The library is read once per match or send run, not once per song, so it stays light even for a big library.
+
+A song counts as **already in your library** when its MusicBrainz recording ID is in the library, or the library has a track with the same artist and title. "feat." credits and labels like "Remastered", "Radio Edit" or "Single Version" are ignored. Live, remix and acoustic versions count as different songs.
+
+A song whose title is in the library **by a different artist** may be a cover or a different song with the same name. It goes to the review list. If you want it, press **Use guess** and match again: an ID you choose yourself is only checked against the library's IDs.
+
+A library list CSV needs `artist` and `title` columns; `length`, `album` and a recording ID column (`mbid` or `musicbrainz_recording_id`) are optional. An exiftool export of your music folder (`SourceFile`, `Artist`, `Title`) works too.
+
+Many files in a library have no MusicBrainz recording ID in their tags, so artist and title matching does most of the work.
+
 ## How it stays safe
 
 - Before each batch it reads DroppedNeedle's request history and **skips songs already requested**, by you or anyone else.
+- With the [library check](#library-check) on, it also **skips songs already in your library**.
 - It marks each song **pending** before sending it, and clears the mark when DroppedNeedle answers. If the answer gets lost (a timeout or server error), it stops. The next start (or **Check pending songs**) checks those songs against the server: if the server has the song it's marked done, otherwise it's sent again.
 - If DroppedNeedle **refuses** a song (an HTTP 4xx answer), the song is recorded as rejected and sending moves on. Three refusals in a row stop it, because that usually means a setting is wrong.
 - The password is kept in memory only, so it can log in again if the session expires during a long run. It's never written to a file or a log.
@@ -166,6 +190,10 @@ python3 playlist_to_csv.py "Workout Mix.csv" -o workout.csv           # Exportif
 python3 csv_to_plan.py workout.csv
 python3 csv_to_plan.py workout_review.csv                            # after filling in mbid
 
+# library check: export DroppedNeedle's library, then leave out what you have
+python3 library.py export library.csv                                # read-only on the server
+python3 csv_to_plan.py workout.csv --library-csv library.csv
+
 # plan -> DroppedNeedle
 python3 dn_request.py workout_plan.json                              # preview, sends nothing
 python3 dn_request.py workout_plan.json --start                      # one batch
@@ -183,6 +211,7 @@ python3 dn_request.py workout_plan.json --resolve-pending
 | `playlist_to_csv.py` | Spotify export → song list |
 | `csv_to_plan.py` | Song list → MusicBrainz → plan and review list |
 | `dn_request.py` | Plan → DroppedNeedle, in batches |
+| `library.py` | Library check, and export of DroppedNeedle's library to a CSV |
 | `dn_config.py` | Shared settings (defaults, settings.ini, environment variables) |
 | `web/index.html` | The page's interface |
 | `Dockerfile`, `docker-compose.yml` | Container |

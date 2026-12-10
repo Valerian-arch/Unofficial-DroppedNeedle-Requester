@@ -65,6 +65,15 @@ services:
       # Seconds to wait for DroppedNeedle to answer one request.
       # REQUEST_TIMEOUT_SECONDS: "300"
 
+      # --- Library check --------------------------------------------------------
+      # Leave out songs already in your library:
+      #   off            no check (default)
+      #   droppedneedle  read DroppedNeedle's library when you match and send
+      #   csv            use a library list CSV (export or upload it on the Match page)
+      # LIBRARY_CHECK: "droppedneedle"
+      # Library list file. Empty = library.csv in the data folder.
+      # LIBRARY_CSV: ""
+
       # --- The web page -------------------------------------------------------
       # Optional: ask for this password before showing the page (any username).
       # Recommended if other people use your network. Don't expose this page

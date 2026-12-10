@@ -11,7 +11,7 @@ ENV PYTHONUNBUFFERED=1 \
     DATA_DIR=/data
 
 WORKDIR /app
-COPY app.py dn_config.py dn_request.py csv_to_plan.py playlist_to_csv.py ./
+COPY app.py dn_config.py dn_request.py csv_to_plan.py playlist_to_csv.py library.py ./
 COPY web ./web
 
 # Runs as an unprivileged user. Override with "user:" in docker-compose.yml
