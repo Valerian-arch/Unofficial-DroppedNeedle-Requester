@@ -188,7 +188,7 @@ class Settings:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_name(self.path.name + ".tmp")
         with temporary.open("w", encoding="utf-8") as handle:
-            handle.write("# Saved by the DroppedNeedle Requester web page.\n"
+            handle.write("# Saved by the Unofficial DroppedNeedle Requester web page.\n"
                          "# Environment variables (docker-compose.yml) override these values.\n"
                          "# The password is never stored here.\n\n")
             config.write(handle)

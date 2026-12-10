@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DroppedNeedle Requester</title>
+<title>Unofficial DroppedNeedle Requester</title>
 <style>
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5d6677; --line: #dde1e8;
@@ -67,7 +67,7 @@ td input[type=text] { min-width: 290px; font-family: ui-monospace, monospace; fo
 </head>
 <body>
 <header>
-  <h1>DroppedNeedle Requester</h1>
+  <h1>Unofficial DroppedNeedle Requester</h1>
   <span class="running" id="running"></span>
 </header>
 <nav id="tabs">
@@ -194,6 +194,7 @@ td input[type=text] { min-width: 290px; font-family: ui-monospace, monospace; fo
         <button class="btn danger" id="send-stop">Stop</button>
         <button class="btn" id="send-resolve">Check pending songs</button>
         <a class="btn" id="plan-log" style="text-decoration:none" href="#">Download log</a>
+        <button class="btn danger" id="plan-remove">Remove plan</button>
       </div>
       <div class="log" id="send-log"></div>
       <details style="margin-top:10px"><summary>Skipped, rejected and pending songs</summary><div id="plan-lists"></div></details>
@@ -353,7 +354,8 @@ function renderLists(o) {
     (l.is_review ? '<button class="btn" data-review="' + esc(l.name) + '">Review</button> ' : "") +
     (l.review ? '<button class="btn" data-review="' + esc(l.review) + '">Review unsure</button> ' : "") +
     '<button class="btn" data-preview="' + esc(l.name) + '">View</button> ' +
-    '<a class="btn" style="text-decoration:none" href="/api/download?folder=lists&name=' + encodeURIComponent(l.name + ".csv") + '">CSV</a></td></tr>'
+    '<a class="btn" style="text-decoration:none" href="/api/download?folder=lists&name=' + encodeURIComponent(l.name + ".csv") + '">CSV</a> ' +
+    '<button class="btn danger" data-remove="' + esc(l.name) + '">Remove</button></td></tr>'
   ).join("") : '<tr><td colspan="4" class="muted">No song lists yet. Add one on the first page.</td></tr>';
 }
 $("lists").addEventListener("click", async (event) => {
@@ -369,6 +371,10 @@ $("lists").addEventListener("click", async (event) => {
       data.rows.map((r) => "<tr>" + data.columns.map((c) => "<td>" + esc(r[c]) + "</td>").join("") + "</tr>").join("") + "</tbody>";
     $("preview-more").textContent = data.total > data.rows.length ? "Showing the first " + data.rows.length + "." : "";
     $("preview-card").scrollIntoView({ behavior: "smooth" });
+  } else if (t.dataset.remove) {
+    if (!confirm("Remove the list " + t.dataset.remove + "?\n\nIts plan, if it has one, stays on the Send page.")) return;
+    const r = await run(api("/api/list/remove", { name: t.dataset.remove }));
+    if (r) { toast(r.message); $("preview-card").hidden = true; $("review-card").hidden = true; refresh(); }
   } else if (t.dataset.review) {
     openReview(t.dataset.review);
   } else if (t.dataset.goplan) {
@@ -475,6 +481,7 @@ function renderSendJob(job) {
   const running = job && job.status === "running";
   $("send-start").disabled = running;
   $("send-resolve").disabled = running;
+  $("plan-remove").disabled = !!(running && job.target === state.plan);
   $("send-stop").disabled = !running;
   if (job) setLog("send-log", [job.description + " · " + job.status, ...job.lines]);
 }
@@ -482,6 +489,12 @@ $("send-start").onclick = async () => {
   if (!state.plan) return;
   const ok = await run(api("/api/send/start", { plan: state.plan, password: $("pw").value, loop: $("loop").checked }), "Sending started.");
   if (ok) { $("pw").value = ""; refresh(); }
+};
+$("plan-remove").onclick = async () => {
+  if (!state.plan) return;
+  if (!confirm("Remove the plan " + state.plan + "?\n\nIf it has sent songs, its progress and log are kept in plans/removed/ on the server.")) return;
+  const r = await run(api("/api/plan/remove", { plan: state.plan }));
+  if (r) { toast(r.message); state.plan = null; $("plan-card").hidden = true; refresh(); }
 };
 $("send-stop").onclick = () => run(api("/api/send/stop", {}), "Stopping after the current song…");
 $("send-resolve").onclick = async () => {

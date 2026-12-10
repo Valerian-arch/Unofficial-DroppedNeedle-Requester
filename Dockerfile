@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 
-LABEL org.opencontainers.image.title="DroppedNeedle Requester" \
-      org.opencontainers.image.description="Bulk-request songs from a CSV or Spotify export in DroppedNeedle, a few at a time." \
+LABEL org.opencontainers.image.title="Unofficial DroppedNeedle Requester" \
+      org.opencontainers.image.description="Unofficial helper, not part of DroppedNeedle. Bulk-request songs from a CSV or Spotify export in DroppedNeedle, a few at a time." \
       org.opencontainers.image.licenses="MIT"
 
 ENV PYTHONUNBUFFERED=1 \

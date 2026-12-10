@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DroppedNeedle Requester: web page.
+"""Unofficial DroppedNeedle Requester: web page.
 
 Runs a small web server (Python standard library only) with pages to:
   1. add songs (upload a Spotify export, an Exportify CSV or your own CSV);
@@ -31,6 +31,7 @@ import hmac
 import json
 import os
 import re
+import shutil
 import signal
 import sys
 import threading
@@ -46,7 +47,7 @@ import library
 import playlist_to_csv
 
 HERE = Path(__file__).resolve().parent
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 MAX_JSON_BYTES = 10 * 1024 * 1024
 PREVIEW_ROWS = 1000
@@ -540,6 +541,69 @@ class App:
 
         self.start_job("send", path.name, "Checking pending songs in " + path.name, work)
 
+    # ------------------------------------------------ remove
+
+    def _running(self, kind, target):
+        job = self.jobs.get(kind)
+        return job is not None and job.status == "running" and job.target == target
+
+    def remove_list(self, name):
+        """Delete a song list and its matches file. Its plan stays."""
+        name = safe_stem(name)
+        path = inside(self.lists, name + ".csv")
+        if not path.is_file():
+            raise ValueError("List not found.")
+        if self._running("match", name):
+            raise ValueError("This list is being matched. Stop the match first.")
+        path.unlink()
+        matches = self.plans / (name + "_matches.csv")
+        if matches.is_file():
+            matches.unlink()
+        plan = self.plans / (name + "_plan.json")
+        message = "Removed the list " + name + "."
+        if plan.is_file():
+            message += " Its plan " + plan.name + " is still on the Send page."
+        return {"message": message}
+
+    def remove_plan(self, plan_file):
+        """Remove a plan from the page.
+
+        A plan that never sent anything is deleted. A plan that has started
+        sending is moved, with its progress and log, to plans/removed/, so the
+        record of what was sent is kept.
+        """
+        path = inside(self.plans, plan_file)
+        if not path.name.endswith("_plan.json") or not path.is_file():
+            raise ValueError("Plan not found.")
+        if self._running("send", path.name):
+            raise ValueError("This plan is sending. Stop it first.")
+        files = dn_request.Files(path)
+        with dn_request.PlanLock(files):  # also refuses while the command line is sending it
+            started = files.state.exists() or files.log.exists()
+            if started:
+                folder = unique_path(self.plans / "removed", path.stem + "-" + time.strftime("%Y%m%d-%H%M%S"), "")
+                folder.mkdir(parents=True)
+                for item in (path, files.state, files.log, files.backups):
+                    if item.exists():
+                        shutil.move(str(item), str(folder / item.name))
+            else:
+                path.unlink()
+        try:
+            files.lock.unlink()
+        except FileNotFoundError:
+            pass
+        try:
+            marker = json.loads(self.resume_path.read_text(encoding="utf-8"))
+            if marker.get("plan") == path.name:
+                self.clear_resume()
+                self.resume_note = None
+        except (OSError, ValueError):
+            pass
+        if started:
+            return {"message": "Removed " + path.name + " from the page. Its progress and log were kept in plans/removed/"
+                    + folder.name + "."}
+        return {"message": "Deleted " + path.name + " (nothing had been sent from it)."}
+
     def plan_detail(self, plan_file):
         path = inside(self.plans, plan_file)
         return {"name": path.name, **dn_request.Plan(path).summary()}
@@ -646,7 +710,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.authorized():
             return True
         self.send_body(401, b"Password required", "text/plain; charset=utf-8",
-                       {"WWW-Authenticate": 'Basic realm="DroppedNeedle Requester"'})
+                       {"WWW-Authenticate": 'Basic realm="Unofficial DroppedNeedle Requester"'})
         return False
 
     # ------------------------------------------------ routes
@@ -701,6 +765,10 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/match/start":
                 app.start_match(data.get("list", ""), data.get("password"))
                 return self.send_json({"ok": True})
+            if url.path == "/api/list/remove":
+                return self.send_json(app.remove_list(data.get("name", "")))
+            if url.path == "/api/plan/remove":
+                return self.send_json(app.remove_plan(data.get("plan", "")))
             if url.path == "/api/match/stop":
                 app.stop_job("match")
                 return self.send_json({"ok": True})
@@ -726,7 +794,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="DroppedNeedle Requester web page.")
+    parser = argparse.ArgumentParser(description="Unofficial DroppedNeedle Requester web page.")
     parser.add_argument("--host", default=os.environ.get("APP_HOST") or "127.0.0.1",
                         help="address to listen on (0.0.0.0 = every network; default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=int(os.environ.get("APP_PORT") or 8690))
@@ -759,7 +827,7 @@ def main():
 
     signal.signal(signal.SIGTERM, shutdown)
     shown = "localhost" if args.host in ("0.0.0.0", "::") else args.host
-    print("DroppedNeedle Requester " + VERSION + " on http://" + shown + ":" + str(args.port), flush=True)
+    print("Unofficial DroppedNeedle Requester " + VERSION + " on http://" + shown + ":" + str(args.port), flush=True)
     print("Data folder: " + str(app.data) + " | settings: " + str(settings_path), flush=True)
     if args.host in ("0.0.0.0", "::") and not Handler.page_password:
         print("Note: reachable from your network with no page password. Set APP_PASSWORD to add one.", flush=True)

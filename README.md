@@ -1,4 +1,4 @@
-# DroppedNeedle Requester
+# Unofficial DroppedNeedle Requester
 
 Bulk-request songs in DroppedNeedle from a song list or a Spotify playlist, a few at a time, so your server isn't swamped.
 
@@ -116,6 +116,9 @@ Every setting can be set in three places. Later ones win:
 - **Start** later carries on where it left off.
 - **Check pending songs** sorts out any song whose answer was lost (see below).
 - **Download log** gives the full record.
+- **Remove plan** takes a plan off the page. A plan that never sent anything is deleted. One that has sent songs is moved, with its progress and log, to `plans/removed/` in the data folder, so the record is kept. You can't remove a plan while it's sending.
+
+**Removing a song list.** Press **Remove** next to it on the Match page. Its plan, if it has one, stays on the Send page until you remove that too.
 
 ## Song list format
 
