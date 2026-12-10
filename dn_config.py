@@ -36,6 +36,8 @@ FIELDS = [
      "Seconds to wait before the next batch"),
     ("max_wait_minutes", "requester", "max_wait_minutes", "MAX_WAIT_MINUTES", int, 240, 1,
      "Stop if downloads are still busy after (minutes)"),
+    ("stuck_after_minutes", "requester", "stuck_after_minutes", "STUCK_AFTER_MINUTES", int, 60, 0,
+     "Stop waiting for a download with no change after (minutes, 0 = never)"),
     ("request_timeout", "requester", "request_timeout_seconds", "REQUEST_TIMEOUT_SECONDS", int, 300, 10,
      "Seconds to wait for DroppedNeedle to answer one request"),
     ("pause_between_songs", "requester", "pause_between_songs", "PAUSE_BETWEEN_SONGS", float, 3.0, 0.0,

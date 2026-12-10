@@ -82,6 +82,7 @@ Every setting can be set in three places. Later ones win:
 | `ACTIVE_LIMIT` | `0` | The next batch starts when DroppedNeedle has this many active requests or fewer. `0` = wait until every download has finished |
 | `COOLDOWN_SECONDS` | `240` | Then wait this long before the next batch |
 | `MAX_WAIT_MINUTES` | `240` | Stop if downloads are still busy after this long |
+| `STUCK_AFTER_MINUTES` | `60` | Stop waiting for a download that hasn't changed for this long (`0` = never). See [How it stays safe](#how-it-stays-safe) |
 | `PAUSE_BETWEEN_SONGS` | `3` | Seconds between songs inside one batch |
 | `REQUEST_TIMEOUT_SECONDS` | `300` | How long to wait for DroppedNeedle to answer one request |
 | `LIBRARY_CHECK` | `off` | Leave out songs already in your library: `off`, `droppedneedle` or `csv`. See [Library check](#library-check) |
@@ -167,6 +168,7 @@ Many files in a library have no MusicBrainz recording ID in their tags, so artis
 
 - Before each batch it reads DroppedNeedle's request history and **skips songs already requested**, by you or anyone else.
 - With the [library check](#library-check) on, it also **skips songs already in your library**.
+- While waiting for downloads, it **doesn't wait for requests that need a person**: a request whose status mentions approval, review or held, or one that hasn't changed for `STUCK_AFTER_MINUTES`. Otherwise one song held for review in DroppedNeedle would stop every later batch. The log names each one (`NOT WAITING for …`) so you can approve or reject it in DroppedNeedle. Set `STUCK_AFTER_MINUTES` to `0` to always wait.
 - It marks each song **pending** before sending it, and clears the mark when DroppedNeedle answers. If the answer gets lost (a timeout or server error), it stops. The next start (or **Check pending songs**) checks those songs against the server: if the server has the song it's marked done, otherwise it's sent again.
 - If DroppedNeedle **refuses** a song (an HTTP 4xx answer), the song is recorded as rejected and sending moves on. Three refusals in a row stop it, because that usually means a setting is wrong.
 - The password is kept in memory only, so it can log in again if the session expires during a long run. It's never written to a file or a log.

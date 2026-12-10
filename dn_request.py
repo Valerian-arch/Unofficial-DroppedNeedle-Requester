@@ -18,6 +18,10 @@ Safety checks:
     stops and the song stays pending until you run --resolve-pending.
   * If the server refuses a song (an HTTP 4xx answer), the song is recorded as
     rejected and the script moves on. Three refusals in a row stop the run.
+  * While waiting for downloads it doesn't count requests that wait for a
+    person in DroppedNeedle (approval / review / held), or that haven't
+    changed for STUCK_AFTER_MINUTES (default 60, 0 = off). They're named in
+    the log so you can deal with them.
 
 Usage:
   python3 dn_request.py songs_plan.json                 preview the next batch
@@ -152,6 +156,75 @@ def active_count(session):
     return session.get("/api/v1/requests/active/count").get("count")
 
 
+MINUTE = 60  # seconds; the tests shorten it
+HELD_WORDS = ("approval", "review", "held")
+
+
+class ActiveWatch:
+    """Counts DroppedNeedle's active requests, leaving out ones that wait for a person.
+
+    A request is left out when its status mentions approval, review or held
+    (it waits for someone to decide), or when nothing about it has
+    changed for stuck_after minutes (0 = never). Such a request would
+    otherwise keep the next batch waiting forever. Kept for the whole run,
+    so a stuck request is noticed once, not again before every batch.
+    """
+
+    def __init__(self, stuck_after_minutes, say):
+        self.stuck_after = stuck_after_minutes
+        self.say = say
+        self.seen = {}        # mbid -> (fingerprint, time it last changed)
+        self.reported = {}    # mbid -> reason already logged
+
+    @staticmethod
+    def _describe(item):
+        name = (item.get("artist_name") or "?") + " — " + (item.get("track_title") or item.get("album_title") or "?")
+        status = item.get("status") or item.get("download_state") or "?"
+        return name + " (status " + str(status) + ")"
+
+    def count(self, session):
+        """Active requests that are really moving. Falls back to the plain count."""
+        code, data = session.call("GET", "/api/v1/requests/active")
+        items = data.get("items") if isinstance(data, dict) else None
+        if code != 200 or not isinstance(items, list):
+            return active_count(session)
+        now = time.monotonic()
+        moving, current = 0, set()
+        for item in items:
+            if not isinstance(item, dict):
+                moving += 1
+                continue
+            mbid = str(item.get("musicbrainz_id") or id(item))
+            current.add(mbid)
+            fields = " ".join(str(item.get(k) or "") for k in (
+                "status", "download_status", "download_state", "waiting_reason", "task_state")).lower()
+            fingerprint = json.dumps([item.get(k) for k in (
+                "status", "download_status", "download_state", "progress", "size_remaining",
+                "status_messages", "error_message")], sort_keys=True, default=str)
+            previous = self.seen.get(mbid)
+            if previous is None or previous[0] != fingerprint:
+                self.seen[mbid] = (fingerprint, now)
+                if mbid in self.reported:
+                    self.say("Moving again, waiting for it: " + self._describe(item))
+                    self.reported.pop(mbid)
+            reason = None
+            if any(word in fields for word in HELD_WORDS):
+                reason = "waits for a decision in DroppedNeedle"
+            elif self.stuck_after and now - self.seen[mbid][1] >= self.stuck_after * MINUTE:
+                reason = "no change for " + str(self.stuck_after) + " min"
+            if reason is None:
+                moving += 1
+            elif self.reported.get(mbid) != reason:
+                self.reported[mbid] = reason
+                self.say("NOT WAITING for " + self._describe(item) + ": " + reason
+                         + ". Check it in DroppedNeedle; sending carries on.")
+        for mbid in list(self.seen):
+            if mbid not in current:
+                self.seen.pop(mbid)
+                self.reported.pop(mbid, None)
+        return moving
+
+
 def server_history(session):
     by_mbid = {}
     for page in range(1, 1001):
@@ -175,14 +248,18 @@ def pause(stop, seconds):
         raise Stopped()
 
 
-def wait_for_room(session, limit, reason, max_wait_minutes, stop, say):
-    """Wait until DroppedNeedle's active request count is at or below limit."""
+def wait_for_room(session, limit, reason, max_wait_minutes, stop, say, watch=None):
+    """Wait until DroppedNeedle's active request count is at or below limit.
+
+    With a watch (ActiveWatch), requests that wait for a person or have stopped
+    moving are not counted.
+    """
     started = time.monotonic()
     last_status = None
     failures = 0
     while True:
         try:
-            count = active_count(session)
+            count = watch.count(session) if watch else active_count(session)
             failures = 0
         except RuntimeError as error:
             failures += 1
@@ -194,7 +271,7 @@ def wait_for_room(session, limit, reason, max_wait_minutes, stop, say):
         if isinstance(count, int) and count <= limit:
             return
         waited = time.monotonic() - started
-        if waited > max_wait_minutes * 60:
+        if waited > max_wait_minutes * MINUTE:
             raise RuntimeError(
                 "Active requests did not drop to " + str(limit) + " within " + str(max_wait_minutes)
                 + " minutes (count=" + str(count) + "). Check DroppedNeedle, then start again."
@@ -202,7 +279,7 @@ def wait_for_room(session, limit, reason, max_wait_minutes, stop, say):
         if last_status is None or time.monotonic() - last_status >= STATUS_EVERY_SECONDS:
             say("Waiting " + reason + ": active requests = "
                 + ("unknown (check failed)" if count is None else str(count))
-                + " (need " + str(limit) + " or fewer) | waited " + str(int(waited // 60)) + " min")
+                + " (need " + str(limit) + " or fewer) | waited " + str(int(waited // MINUTE)) + " min")
             last_status = time.monotonic()
         pause(stop, POLL_SECONDS)
 
@@ -540,15 +617,16 @@ def send_plan(plan_path, settings, password, loop=False, batch_size=None, cooldo
             say("Nothing left to send. The plan is finished.")
             return 0
         library = library_loader(session, say) if library_loader else None
+        watch = ActiveWatch(settings["stuck_after_minutes"], say)
         say("Batches of " + str(batch_size) + " | next batch when active requests <= "
             + str(active_limit) + " | cooldown " + str(cooldown) + " s" + (" | loop" if loop else ""))
 
         try:
             if loop:
                 wait_for_room(session, active_limit, "before the first batch",
-                              settings["max_wait_minutes"], stop, say)
+                              settings["max_wait_minutes"], stop, say, watch)
             else:
-                count = active_count(session)
+                count = watch.count(session)
                 if not isinstance(count, int) or count > active_limit:
                     raise RuntimeError(
                         "DroppedNeedle has " + str(count) + " active request(s) (limit "
@@ -580,7 +658,7 @@ def send_plan(plan_path, settings, password, loop=False, batch_size=None, cooldo
                 if accepted == 0:
                     continue
                 say("Batch sent (" + str(accepted) + " accepted). Waiting for downloads.")
-                wait_for_room(session, active_limit, "for downloads", settings["max_wait_minutes"], stop, say)
+                wait_for_room(session, active_limit, "for downloads", settings["max_wait_minutes"], stop, say, watch)
                 if not plan.remaining():
                     say("Nothing left to send. The plan is finished.")
                     return 0

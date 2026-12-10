@@ -60,6 +60,9 @@ services:
       # Stop (instead of waiting forever) if downloads are still busy after
       # this many minutes.
       # MAX_WAIT_MINUTES: "240"
+      # Stop waiting for a download that hasn't changed for this many minutes
+      # (held for review, stuck). 0 = always wait.
+      # STUCK_AFTER_MINUTES: "60"
       # Seconds between songs inside one batch.
       # PAUSE_BETWEEN_SONGS: "3"
       # Seconds to wait for DroppedNeedle to answer one request.

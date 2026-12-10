@@ -46,7 +46,7 @@ import library
 import playlist_to_csv
 
 HERE = Path(__file__).resolve().parent
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 MAX_JSON_BYTES = 10 * 1024 * 1024
 PREVIEW_ROWS = 1000
