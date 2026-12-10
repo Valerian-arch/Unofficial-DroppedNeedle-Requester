@@ -109,6 +109,57 @@ def api(base, method, path, payload=None, token=None, timeout=30):
     return code, data
 
 
+# DroppedNeedle has two APIs: v1 (DroppedNeedle 2.x) and v3 (DroppedNeedle 3).
+# Same ideas, different addresses. The Session picks one when it logs in.
+PATHS = {
+    "v1": {
+        "login": "/api/v1/auth/login",
+        "count": "/api/v1/requests/active/count",
+        "active": "/api/v1/requests/active",
+        "history": "/api/v1/requests/history",
+        "library": "/api/v1/library/tracks",
+    },
+    "v3": {
+        "login": "/api/v3/auth/login",
+        "count": "/api/v3/requests/active/count",
+        "active": "/api/v3/requests/active",
+        "history": "/api/v3/requests/history",
+        "library": "/api/v3/library/tracks",
+        "held": "/api/v3/held",
+    },
+}
+API_CHOICES = ("auto", "v1", "v3")
+
+
+def detect_api(base):
+    """Return "v3" or "v1".
+
+    A v3 server answers its v3 count address with JSON: a v3 error ({"error": ...})
+    when not logged in, or {"count": ...}. A v1 server answers 404, or its web
+    page (not JSON) from a catch-all route, so a bare 200 isn't enough.
+    """
+    code, data = api(base, "GET", PATHS["v3"]["count"])
+    if code is None:
+        raise RuntimeError("Cannot reach DroppedNeedle at " + base + " (check the address setting)")
+    if not isinstance(data, dict):
+        return "v1"
+    if code in (401, 403) and isinstance(data.get("error"), dict):
+        return "v3"
+    if code == 200 and isinstance(data.get("count"), int):
+        return "v3"
+    return "v1"
+
+
+def error_text(response):
+    """The server's error message, in either API's format."""
+    if not isinstance(response, dict):
+        return None
+    error = response.get("error")
+    if isinstance(error, dict):
+        return error.get("message") or error.get("code")
+    return response.get("detail") or error or response.get("message")
+
+
 class Session:
     """Holds the login. Logs in again once if the server answers 401.
 
@@ -116,24 +167,46 @@ class Session:
     when its token expires. It is never written to disk or to the log.
     """
 
-    def __init__(self, base, username, password, say=console):
+    def __init__(self, base, username, password, say=console, api_version="auto"):
         self.base = base
         self._username = username
         self._password = password
         self.say = say
         self.token = None
+        if api_version not in API_CHOICES:
+            raise ValueError("DN_API must be one of: " + ", ".join(API_CHOICES))
+        self.api = detect_api(base) if api_version == "auto" else api_version
         self.login()
 
+    def path(self, name):
+        return PATHS[self.api].get(name)
+
     def login(self):
-        code, auth = api(
-            self.base, "POST", "/api/v1/auth/login",
-            {"username": self._username, "password": self._password},
-        )
+        body = {"username": self._username, "password": self._password}
+        if self.api == "v3":
+            body["transport"] = "bearer"  # v3 gives a token only in bearer mode
+        code, auth = api(self.base, "POST", self.path("login"), body)
         if code is None:
             raise RuntimeError("Cannot reach DroppedNeedle at " + self.base + " (check the address setting)")
         if code != 200 or not isinstance(auth, dict) or not auth.get("token"):
             raise RuntimeError("Login failed (HTTP " + str(code) + "). Check the username and password.")
         self.token = auth["token"]
+
+    def request_track(self, action, timeout):
+        """Ask DroppedNeedle for one recording. Returns (http_code, response)."""
+        mbid, payload = action["recording_mbid"], action["payload"]
+        if self.api == "v3":
+            body = {
+                "recording_mbid": mbid,
+                "artist_name": payload["artist_name"],
+                "track_title": payload["track_title"],
+                "album_title": payload["album_title"],
+                "release_mbid": payload["release_id"],
+                "release_group_mbid": payload["release_group_mbid"],
+                "duration_seconds": payload["duration_seconds"],
+            }
+            return self.call("POST", "/api/v3/requests/tracks", payload=body, timeout=timeout)
+        return self.call("POST", "/api/v1/tracks/" + mbid + "/request", payload=payload, timeout=timeout)
 
     def call(self, method, path, payload=None, timeout=30):
         code, data = api(self.base, method, path, payload, self.token, timeout)
@@ -153,7 +226,7 @@ class Session:
 
 
 def active_count(session):
-    return session.get("/api/v1/requests/active/count").get("count")
+    return session.get(session.path("count")).get("count")
 
 
 MINUTE = 60  # seconds; the tests shorten it
@@ -177,6 +250,18 @@ class ActiveWatch:
         self.reported = {}    # mbid -> reason already logged
 
     @staticmethod
+    def _held(session):
+        """Recording IDs of downloads held for a decision (v3 only)."""
+        if not session.path("held"):
+            return set()
+        code, data = session.call("GET", session.path("held"))
+        entries = data.get("entries") if isinstance(data, dict) else None
+        if code != 200 or not isinstance(entries, list):
+            return set()
+        return {str(e.get("recording_mbid")) for e in entries
+                if isinstance(e, dict) and e.get("state") == "held" and e.get("recording_mbid")}
+
+    @staticmethod
     def _describe(item):
         name = (item.get("artist_name") or "?") + " — " + (item.get("track_title") or item.get("album_title") or "?")
         status = item.get("status") or item.get("download_state") or "?"
@@ -184,10 +269,11 @@ class ActiveWatch:
 
     def count(self, session):
         """Active requests that are really moving. Falls back to the plain count."""
-        code, data = session.call("GET", "/api/v1/requests/active")
+        code, data = session.call("GET", session.path("active"))
         items = data.get("items") if isinstance(data, dict) else None
         if code != 200 or not isinstance(items, list):
             return active_count(session)
+        held = self._held(session) if items else set()
         now = time.monotonic()
         moving, current = 0, set()
         for item in items:
@@ -208,7 +294,9 @@ class ActiveWatch:
                     self.say("Moving again, waiting for it: " + self._describe(item))
                     self.reported.pop(mbid)
             reason = None
-            if any(word in fields for word in HELD_WORDS):
+            if mbid in held:
+                reason = "its download is held for your decision in DroppedNeedle"
+            elif any(word in fields for word in HELD_WORDS):
                 reason = "waits for a decision in DroppedNeedle"
             elif self.stuck_after and now - self.seen[mbid][1] >= self.stuck_after * MINUTE:
                 reason = "no change for " + str(self.stuck_after) + " min"
@@ -228,7 +316,7 @@ class ActiveWatch:
 def server_history(session):
     by_mbid = {}
     for page in range(1, 1001):
-        data = session.get("/api/v1/requests/history?page=" + str(page) + "&page_size=100")
+        data = session.get(session.path("history") + "?page=" + str(page) + "&page_size=100")
         items = data.get("items")
         total_pages = data.get("total_pages")
         if not isinstance(items, list) or type(total_pages) is not int:
@@ -529,10 +617,7 @@ def run_batch(plan, batch, session, settings, run_id, rejections, stop, say, lib
         append_log(files, {"event": "action_started", "recording_mbid": mbid, **pending})
         say("SEND " + str(number) + "/" + str(len(to_send)) + ": " + describe(action))
 
-        code, response = session.call(
-            "POST", "/api/v1/tracks/" + mbid + "/request",
-            payload=action["payload"], timeout=settings["request_timeout"],
-        )
+        code, response = session.request_track(action, settings["request_timeout"])
         result = {
             "event": "action_result",
             "recording_mbid": mbid,
@@ -542,15 +627,15 @@ def run_batch(plan, batch, session, settings, run_id, rejections, stop, say, lib
             "timestamp": now(),
             "run_id": run_id,
         }
-        detail = None
-        if isinstance(response, dict):
-            detail = response.get("detail") or response.get("error") or response.get("message")
-        if detail is not None and code != 200:
+        detail = error_text(response)
+        if detail is not None and code not in (200, 202):
             result["error_detail"] = str(detail)[:500]
 
-        if code == 200 and isinstance(response, dict):
+        if code in (200, 202) and isinstance(response, dict):  # v1 answers 200, v3 202
             result["outcome"] = "accepted"
             append_log(files, result)
+            if response.get("status") == "awaiting_approval":
+                say("  waits for approval in DroppedNeedle (your account's requests need an admin's OK)")
             state["pending"].pop(mbid)
             state["completed"][mbid] = {**pending, "http_status": code,
                                         "task_id": result["task_id"], "finished_utc": now()}
@@ -603,7 +688,7 @@ def send_plan(plan_path, settings, password, loop=False, batch_size=None, cooldo
 
     plan = Plan(plan_path)
     with PlanLock(plan.files):
-        session = Session(settings["dn_url"], settings["dn_username"], password, say)
+        session = Session(settings["dn_url"], settings["dn_username"], password, say, settings["dn_api"])
         if plan.state["pending"]:
             if not resolve_first:
                 raise RuntimeError(
@@ -674,7 +759,7 @@ def resolve(plan_path, settings, password, say=console):
     settings.require_droppedneedle()
     plan = Plan(plan_path)
     with PlanLock(plan.files):
-        session = Session(settings["dn_url"], settings["dn_username"], password, say)
+        session = Session(settings["dn_url"], settings["dn_username"], password, say, settings["dn_api"])
         resolve_pending(plan, session, say)
 
 

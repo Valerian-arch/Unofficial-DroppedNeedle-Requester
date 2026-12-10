@@ -46,7 +46,7 @@ import library
 import playlist_to_csv
 
 HERE = Path(__file__).resolve().parent
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 MAX_JSON_BYTES = 10 * 1024 * 1024
 PREVIEW_ROWS = 1000
@@ -395,7 +395,8 @@ class App:
         """Read DroppedNeedle's library and save it as the library list CSV."""
         settings = self.settings()
         settings.require_droppedneedle()
-        session = dn_request.Session(settings["dn_url"], settings["dn_username"], self.password(password))
+        session = dn_request.Session(settings["dn_url"], settings["dn_username"], self.password(password),
+                                     api_version=settings["dn_api"])
         tracks = library.fetch_droppedneedle(session)
         library.write_csv(settings.library_csv_path, tracks)
         with_ids = sum(1 for t in tracks if t["mbid"])
@@ -421,7 +422,7 @@ class App:
         mode = settings["library_check"]
         if mode == "csv":
             return library.Library(library.read_csv(settings.library_csv_path), "your library list")
-        session = dn_request.Session(settings["dn_url"], settings["dn_username"], password, say)
+        session = dn_request.Session(settings["dn_url"], settings["dn_username"], password, say, settings["dn_api"])
         tracks = library.fetch_droppedneedle(session, say)
         library.write_csv(settings.library_csv_path, tracks)  # keep a copy you can download
         return library.Library(tracks, "DroppedNeedle")
@@ -561,11 +562,13 @@ class App:
         settings = self.settings()
         settings.require_droppedneedle()
         try:
-            session = dn_request.Session(settings["dn_url"], settings["dn_username"], self.password(password))
+            session = dn_request.Session(settings["dn_url"], settings["dn_username"], self.password(password),
+                                         api_version=settings["dn_api"])
             count = dn_request.active_count(session)
         except (RuntimeError, ValueError) as error:
             return {"ok": False, "message": str(error)}
-        return {"ok": True, "message": "Logged in. Active requests right now: " + str(count) + "."}
+        return {"ok": True, "message": "Logged in (DroppedNeedle API " + session.api + "). Active requests right now: "
+                + str(count) + "."}
 
     # ------------------------------------------------ downloads
 

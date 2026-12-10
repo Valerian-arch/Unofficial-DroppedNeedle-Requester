@@ -9,7 +9,7 @@ Bulk-request songs in DroppedNeedle from a song list or a Spotify playlist, a fe
 It runs as a **web page**, either in a Docker container or straight from Python. Each step also has a command-line script.
 
 > [!NOTE]
-> This is an unofficial helper and isn't part of DroppedNeedle. It uses DroppedNeedle's web API (`/api/v1/...`). It was tested against one home server, so a different DroppedNeedle version may behave differently. Try a small list first.
+> This is an unofficial helper and isn't part of DroppedNeedle. It uses DroppedNeedle's web API: `/api/v1/...` on DroppedNeedle 2 and `/api/v3/...` on DroppedNeedle 3, detected automatically. v1 was tested against one home server; v3 so far only against a test copy built from DroppedNeedle 3's published API description. Try a small list first.
 
 ## Contents
 
@@ -74,6 +74,7 @@ Every setting can be set in three places. Later ones win:
 | --- | --- | --- |
 | `DN_URL` | — | DroppedNeedle address with port, e.g. `http://192.168.1.50:8688` |
 | `DN_USERNAME` | — | DroppedNeedle username |
+| `DN_API` | `auto` | Which DroppedNeedle API to use: `auto` (detect), `v1` (DroppedNeedle 2) or `v3` (DroppedNeedle 3). Leave it on `auto` |
 | `DN_PASSWORD` | — | Optional. Without it, you type the password when you press Start. It's never saved to a file |
 | `MB_URL` | `https://musicbrainz.org/ws/2` | MusicBrainz server, or your own mirror, e.g. `http://192.168.1.60:5000/ws/2` |
 | `MB_DELAY_SECONDS` | `1.1` | Pause between lookups. Minimum 1.0 for musicbrainz.org |

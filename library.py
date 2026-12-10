@@ -30,6 +30,7 @@ import csv
 import getpass
 import re
 import sys
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -113,10 +114,19 @@ class Library:
 # ---------------------------------------------------------------- sources
 
 def fetch_droppedneedle(session, say=None):
-    """Read every track in DroppedNeedle's library (GET only). Returns a list of dicts."""
-    tracks, seen, offset = [], set(), 0
+    """Read every track in DroppedNeedle's library (GET only). Returns a list of dicts.
+
+    v1 pages with offset; v3 pages with a cursor (after / next).
+    """
+    tracks, seen, offset, cursor = [], set(), 0, None
+    v3 = session.api == "v3"
     for _ in range(MAX_PAGES):
-        data = session.get("/api/v1/library/tracks?limit=" + str(PAGE_SIZE) + "&offset=" + str(offset))
+        query = "?limit=" + str(PAGE_SIZE)
+        if v3:
+            query += ("&after=" + urllib.parse.quote(cursor, safe="")) if cursor else ""
+        else:
+            query += "&offset=" + str(offset)
+        data = session.get(session.path("library") + query)
         items, total = data.get("items"), data.get("total")
         if not isinstance(items, list) or type(total) is not int:
             raise RuntimeError("Unexpected library format from DroppedNeedle")
@@ -130,10 +140,14 @@ def fetch_droppedneedle(session, say=None):
                 "title": item.get("title") or "",
                 "album": item.get("album_title") or "",
                 "length": csv_to_plan.format_length(round(seconds)) if isinstance(seconds, (int, float)) and seconds > 0 else "",
-                "mbid": item.get("musicbrainz_recording_id") or "",
+                "mbid": item.get("recording_mbid") or item.get("musicbrainz_recording_id") or "",
             })
         offset += len(items)
-        if not items or offset >= total:
+        if v3:
+            cursor = data.get("next")
+            if not items or not cursor:
+                break
+        elif not items or offset >= total:
             break
     else:
         raise RuntimeError("DroppedNeedle's library is longer than expected")
@@ -190,7 +204,8 @@ def main():
         sys.exit("Output already exists: " + str(args.csv) + " (use --overwrite to replace it)")
     password = settings.password_from_env or getpass.getpass(
         "DroppedNeedle password for " + settings["dn_username"] + ": ")
-    session = dn_request.Session(settings["dn_url"], settings["dn_username"], password)
+    session = dn_request.Session(settings["dn_url"], settings["dn_username"], password,
+                                 api_version=settings["dn_api"])
     tracks = fetch_droppedneedle(session, dn_request.console)
     write_csv(args.csv, tracks)
     with_ids = sum(1 for t in tracks if t["mbid"])

@@ -30,6 +30,9 @@ services:
       DN_URL: "http://192.168.1.50:8688"
       # CHANGE: your DroppedNeedle username.
       DN_USERNAME: "your-username"
+      # Works with DroppedNeedle 2 (API v1) and 3 (API v3); it detects which.
+      # Only set this if detection picks the wrong one.
+      # DN_API: "auto"
       # Optional: your password, so sending can start (and carry on after a
       # restart) without typing it on the page. Leave it out to type it each time.
       # DN_PASSWORD: "your-password"

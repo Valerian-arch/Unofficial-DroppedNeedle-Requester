@@ -22,6 +22,8 @@ FIELDS = [
      "DroppedNeedle address (with port)"),
     ("dn_username", "droppedneedle", "username", "DN_USERNAME", str, "", None,
      "DroppedNeedle username"),
+    ("dn_api", "droppedneedle", "api", "DN_API", str, "auto", None,
+     "DroppedNeedle API: auto, v1 (DroppedNeedle 2) or v3 (DroppedNeedle 3)"),
     ("mb_url", "musicbrainz", "url", "MB_URL", str, "https://musicbrainz.org/ws/2", None,
      "MusicBrainz address"),
     ("mb_delay", "musicbrainz", "delay_seconds", "MB_DELAY_SECONDS", float, 1.1, 0.0,
@@ -49,6 +51,7 @@ FIELDS = [
 ]
 MAX_BATCH_SIZE = 100
 LIBRARY_MODES = ("off", "droppedneedle", "csv")
+API_CHOICES = ("auto", "v1", "v3")
 
 
 class Settings:
@@ -80,6 +83,9 @@ class Settings:
                     value = value.rstrip("/")
             self.values[key] = value
             self.sources[key] = source
+        self.values["dn_api"] = self.values["dn_api"].lower() or "auto"
+        if self.values["dn_api"] not in API_CHOICES:
+            raise ValueError("DN_API / droppedneedle api must be one of: " + ", ".join(API_CHOICES))
         self.values["library_check"] = self.values["library_check"].lower()
         if self.values["library_check"] not in LIBRARY_MODES:
             raise ValueError("LIBRARY_CHECK / library check must be one of: " + ", ".join(LIBRARY_MODES))
@@ -174,6 +180,8 @@ class Settings:
                 raise ValueError(name + " must be at least " + str(minimum))
             if key == "library_check" and raw.lower() not in LIBRARY_MODES:
                 raise ValueError("Library check must be one of: " + ", ".join(LIBRARY_MODES))
+            if key == "dn_api" and raw.lower() not in API_CHOICES:
+                raise ValueError("DroppedNeedle API must be one of: " + ", ".join(API_CHOICES))
             if not config.has_section(section):
                 config.add_section(section)
             config.set(section, name, raw)
